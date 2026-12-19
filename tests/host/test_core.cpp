@@ -194,12 +194,25 @@ static void test_catalog() {
   CHECK(cat2.staCount == 1 && cat2.stations[0].count == 3);
   CHECK_STR(cat2.resolvers[1], "https://api.piped.yt");
 
+  // cloud pairing fields round-trip
+  strcpy(cat2.cloudHost, "https://ytmusic.pages.dev");
+  strcpy(cat2.cloudCode, "AB12CD");
+  cat2.cloudSync = true;
+  cat2.cloudRev = 42;
+  n = cat2.serialize(buf, sizeof(buf));
+  Catalog c4;
+  CHECK(c4.parse(buf, n));
+  CHECK_STR(c4.cloudHost, "https://ytmusic.pages.dev");
+  CHECK_STR(c4.cloudCode, "AB12CD");
+  CHECK(c4.cloudSync == true && c4.cloudRev == 42);
+
   // defaults + garbage
   Catalog c3;
   CHECK(!c3.parse("{bad", 4));
   c3.clear();
   CHECK(c3.volume == 80 && c3.repeat == REPEAT_OFF);
   CHECK(c3.libCount == 0 && c3.staCount == 0);
+  CHECK(c3.cloudCode[0] == 0 && c3.cloudRev == 0);  // a doc without "cloud" leaves it empty
 
   // nextEnabled wraps and skips disabled
   const Folder& f = cat.library[0];

@@ -30,6 +30,7 @@
 #include "net_wifi.h"
 #include "http_fetch.h"
 #include "storage_fs.h"
+#include "config_sync.h"
 #include "bt_link.h"
 #include "audio_engine.h"
 
@@ -81,6 +82,8 @@ static volatile int avrcEvent = -1;
 
 static void handleAction(const UiAction& a);
 static void runSelftest();
+static void ensurePairCode();
+static bool doCloudSync(uint32_t now);
 
 static void onBtState(int st) { btStateEvent = st; }
 static void onBtAvrc(int cmd) { avrcEvent = cmd; }
@@ -416,9 +419,53 @@ static void handleAction(const UiAction& a) {
     case ACT_SELFTEST_RUN:
       runSelftest();
       break;
+    case ACT_SYNC:
+      doCloudSync(millis());
+      break;
+    case ACT_NEW_CODE:
+      catalog.cloudCode[0] = 0;
+      ensurePairCode();
+      ui.flash("New pair code", catalog.cloudCode, millis());
+      break;
     default:
       break;
   }
+}
+
+// ---------------------------------------------------------------- cloud pairing
+static void ensurePairCode() {
+  if (catalog.cloudCode[0]) return;
+  static const char alphabet[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";  // no 0/O/1/I
+  for (int i = 0; i < 6; i++) {
+    catalog.cloudCode[i] = alphabet[esp_random() % (sizeof(alphabet) - 1)];
+  }
+  catalog.cloudCode[6] = 0;
+  storage.save(catalog);
+  Serial.printf("[PAIR] code: %s\n", catalog.cloudCode);
+}
+
+// Pull the shared config from the pairing web page and apply it.
+static bool doCloudSync(uint32_t now) {
+  if (!catalog.cloudHost[0] || !catalog.cloudCode[0]) {
+    ui.flash("No pair code", "see config.h", now);
+    return false;
+  }
+  char* body = (char*)malloc(16384);
+  if (!body) return false;
+  long n = ConfigSync::fetch(catalog, body, 16384);
+  int rev = -1;
+  if (n > 0) rev = ConfigSync::apply(catalog, body, (size_t)n);
+  free(body);
+  if (rev < 0) {
+    ui.flash("Sync failed", "check website", now);
+    return false;
+  }
+  storage.save(catalog);
+  char msg[24];
+  snprintf(msg, sizeof(msg), "config rev %u", (unsigned)rev);
+  ui.flash("Config synced", msg, now);
+  Serial.printf("[PAIR] synced rev %u\n", (unsigned)rev);
+  return true;
 }
 
 // ---------------------------------------------------------------- self-test
@@ -488,11 +535,19 @@ void setup() {
     storage.save(catalog);
   }
   ui.setVolume(catalog.volume);
+  if (!catalog.cloudHost[0]) {
+    snprintf(catalog.cloudHost, sizeof(catalog.cloudHost), "%s", CLOUD_HOST);
+  }
+  ensurePairCode();
 
   bootStep("wifi join");
   net.begin();
   bool wifiOk = catalog.wifiSsid[0] && net.join(catalog.wifiSsid, catalog.wifiPass);
   ui.onWifi(wifiOk, net.ssid(), net.rssi(), net.ip());
+  if (wifiOk && catalog.cloudSync) {
+    bootStep("cloud sync");
+    doCloudSync(millis());
+  }
 
   bootStep("bluetooth");
   engine.begin();

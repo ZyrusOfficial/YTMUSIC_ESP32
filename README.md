@@ -43,7 +43,7 @@ just join WiFi from the device UI).
 
 ## Using it
 
-**Menu:** `LIBRARY · STATIONS · BLUETOOTH · WIFI · SETTINGS · SELFTEST`
+**Menu:** `LIBRARY · STATIONS · BLUETOOTH · WIFI · SETTINGS · SELFTEST · PAIR`
 
 | Screen | Buttons |
 |---|---|
@@ -55,10 +55,24 @@ just join WiFi from the device UI).
 Streams that stall for 15 s are skipped automatically. Items you disable never play and are
 skipped by auto-next. Shuffle/repeat and volume are in SETTINGS and persist across reboots.
 
-## Config: `config.json`
+## Config & the pairing website (easiest way to add your music)
+
+**The easy path — a website, no cables:**
+
+1. Deploy [`cloudflare/`](cloudflare/) to Cloudflare Pages (free, ~5 min — step-by-step in its
+   README): one static dashboard + a tiny API that stores each device's list under a pairing code.
+2. On the device, open the **PAIR** screen — it shows a static code like `AB12CD` and your site.
+3. Open `https://<your-site>/?code=AB12CD` on your phone/PC and **put whatever you want there**:
+   YouTube playlist/collection links, radio station URLs, settings, even your own audio files
+   (they upload to Cloudflare R2 and the device streams them).
+4. Press **Save to device**. The device syncs on next boot, or instantly via **PAIR → OK**.
+
+The code is the only separation between users — the lists aren't private by design. The synced
+document is the same `config.json` schema the device stores locally (so it keeps working offline,
+and the device keeps its own WiFi/BT pairing if the page leaves those blank).
 
 Everything the device knows lives in one JSON file on its flash (LittleFS, `/config.json`),
-schema 1 — the exact schema is in [`PLAN.md` §4](PLAN.md). Two ways to edit it:
+schema 1 — the exact schema is in [`PLAN.md` §4](PLAN.md). Two ways to edit it besides the site:
 
 - **On-device:** SETTINGS screen (volume, shuffle, repeat, save/reload, factory reset) and
   hold-OK toggles per item.
@@ -89,6 +103,7 @@ python3 tests/verify.py --quick  # faster, no sanitizers
 | `tests/host/test_core.cpp` (222 checks) | portable core logic: JSON parser (incl. fuzz), URL/YouTube link parsing, m3u/PLS, config round-trip, Piped response parsing, **MP4 demuxer against byte-exact synthetic fMP4/progressive fixtures**, UI/OCR flows |
 | `tests/sim/` (55 checks) | the **real firmware sketch** compiled against fake hardware: boot, menu, browse, enable/disable → config persisted, BT scan/pair, WiFi scan/join with password typing, station playback with **PCM actually pulled through the A2DP callback**, library resolve → **real MP4 demux** → decode → auto-advance to next tracks, self-test, error messages — all verified by OCR-ing the pixels the OLED chip receives |
 | `tools/ytmusic_helper/test_helper.py` (6 checks) | helper: link parsing, audio-pick rules (m4a preferred, video-only skipped), config schema validation, resolve against a local mock Piped, local stream server |
+| `cloudflare/test_functions.mjs` (9 checks) | the real Cloudflare Pages Functions: per-code config store with rev counting, validation, audio upload/serve — against mock KV/R2 |
 
 The simulator (`tests/sim/run_sim.py`) is the integration harness: it runs `setup()/loop()`
 unmodified with a software model of the buttons, SSD1306, WiFi, HTTP server and Bluetooth stack,

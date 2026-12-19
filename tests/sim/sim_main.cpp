@@ -72,8 +72,8 @@ static void holdBtn(int b) {
 
 static const char* screenName(int sc) {
   static const char* n[] = {"SPLASH", "NOW", "MENU", "LIST", "TEXTEDIT", "RESOLVING", "SELFTEST",
-                            "MESSAGE"};
-  return sc >= 0 && sc < 8 ? n[sc] : "?";
+                            "PAIR", "MESSAGE"};
+  return sc >= 0 && sc < 9 ? n[sc] : "?";
 }
 static void trace(const char* tag) {
   printf("[SIM] %s: screen=%s listKind=%d menuCursor=%d cursor=%d aps=%d\n", tag,
@@ -199,10 +199,28 @@ static void scenario_boot() {
   // BT speakers seen during inquiry
   sim().bt.devices = {{"JBL Go", "aa:bb:cc:11:22:33", "-70"}, {"Sony", "11:22:33:44:55:66", "-85"}};
 
-  // clean flash with a starter config (station + library links)
+  // clean flash with a starter config (station + library links + cloud pairing)
   system(("rm -rf " + sim().flashDir + " && mkdir -p " + sim().flashDir).c_str());
   const char* cfg =
-      "{\"configVersion\":1,"
+      "{\"schema\":1,"
+      "\"settings\":{\"volume\":80,\"shuffle\":false,\"repeat\":\"off\","
+      "\"resolvers\":[\"https://pipedapi.kavin.rocks\",\"https://pipedapi.leptons.xyz\"]},"
+      "\"wifi\":{\"ssid\":\"Home\",\"pass\":\"secret\"},"
+      "\"bt\":{\"auto\":true,\"mac\":\"\",\"name\":\"\"},"
+      "\"library\":[{\"name\":\"My Mix\",\"items\":["
+      "{\"name\":\"Mix list\",\"kind\":\"youtube\",\"url\":\"https://youtube.com/playlist?list=PLdemo\","
+      "\"enabled\":true}]}],"
+      "\"stations\":[{\"name\":\"Radio\",\"items\":["
+      "{\"name\":\"Groove Salad\",\"kind\":\"stream\",\"url\":\"https://ice.example/groove.mp3\","
+      "\"enabled\":true},"
+      "{\"name\":\"Jazz\",\"kind\":\"stream\",\"url\":\"https://ice.example/jazz.mp3\","
+      "\"enabled\":true}]}],"
+      "\"cloud\":{\"host\":\"https://cloud.test\",\"code\":\"AB12CD\",\"sync\":true,\"rev\":0}}";
+  writeFileStr(sim().flashDir + "/config.json", cfg);
+
+  // the cloud (web page) copy of the config: adds one station, rev 5, empty wifi (device keeps its own)
+  const char* cloudCfg =
+      "{\"schema\":1,"
       "\"settings\":{\"volume\":80,\"shuffle\":false,\"repeat\":\"off\","
       "\"resolvers\":[\"https://pipedapi.kavin.rocks\",\"https://pipedapi.leptons.xyz\"]},"
       "\"wifi\":{\"ssid\":\"\",\"pass\":\"\"},"
@@ -214,25 +232,32 @@ static void scenario_boot() {
       "{\"name\":\"Groove Salad\",\"kind\":\"stream\",\"url\":\"https://ice.example/groove.mp3\","
       "\"enabled\":true},"
       "{\"name\":\"Jazz\",\"kind\":\"stream\",\"url\":\"https://ice.example/jazz.mp3\","
-      "\"enabled\":true}]}]}";
-  writeFileStr(sim().flashDir + "/config.json", cfg);
+      "\"enabled\":true},"
+      "{\"name\":\"Cloud Station\",\"kind\":\"stream\",\"url\":\"https://ice.example/cloud.mp3\","
+      "\"enabled\":true}]}],"
+      "\"cloud\":{\"host\":\"\",\"code\":\"\",\"sync\":false,\"rev\":5}}";
+  writeFileStr(sanitizePath("/api/AB12CD"), cloudCfg);
 
   setup();
-  runMs(500);
+  runMs(3200);  // let the boot "ready" flash expire so the plain menu is visible
 
   // boot lands on the MENU
   CHECK(ui.screen() == SCR_MENU);
   std::string l0 = ocr(0), l1 = ocrInvert(1), l2 = ocr(2), l3 = ocr(3);
   printf("[SIM] menu rows: [%s] [%s] [%s] [%s]\n", l0.c_str(), l1.c_str(), l2.c_str(), l3.c_str());
-  CHECK_STR(l0.c_str(), "SELFTEST");   // wraps above row 0
+  CHECK_STR(l0.c_str(), "PAIR");       // wraps above row 0
   CHECK_STR(l1.c_str(), "LIBRARY");    // cursor row
   CHECK_STR(l2.c_str(), "STATIONS");
-  CHECK_STR(l3.c_str(), "1/6");
+  CHECK_STR(l3.c_str(), "1/7");
   CHECK(sim().oled.on);
   CHECK(sim().oled.contrast == OLED_CONTRAST);
-  // config was parsed
+  // config was parsed, then auto-synced from the cloud copy (adds "Cloud Station", rev 5)
   CHECK(catalog.library[0].count == 1);
-  CHECK(catalog.stations[0].count == 2);
+  CHECK(catalog.stations[0].count == 3);
+  CHECK(catalog.cloudRev == 5);
+  CHECK_STR(catalog.wifiSsid, "Home");       // device wifi preserved (cloud copy had none)
+  CHECK_STR(catalog.cloudCode, "AB12CD");
+  CHECK(sim().net.hits.count("/api/AB12CD") == 1);
 }
 
 static void scenario_browse_and_toggle() {
@@ -376,6 +401,49 @@ static void scenario_wifi_flow() {
   trace("after wifi");
 }
 
+static void scenario_cloud_pair() {
+  printf("[SIM] scenario: pairing screen & cloud sync\n");
+  ui.goMenu();
+  menuTo(6);  // PAIR
+  tap(BTN_CONFIRM);
+  CHECK(ui.screen() == SCR_PAIR);
+  std::string l0 = ocr(0), l1 = ocr(1);
+  printf("[SIM] pair screen: [%s] [%s]\n", l0.c_str(), l1.c_str());
+  CHECK_STR(l0.c_str(), "PAIR: AB12CD");
+  CHECK_STR(l1.c_str(), "cloud.test");
+
+  // the user edits the web page (rev bumps to 6, station removed); tap OK = sync now
+  const char* cloudCfg2 =
+      "{\"schema\":1,"
+      "\"settings\":{\"volume\":80,\"shuffle\":false,\"repeat\":\"off\","
+      "\"resolvers\":[\"https://pipedapi.kavin.rocks\",\"https://pipedapi.leptons.xyz\"]},"
+      "\"wifi\":{\"ssid\":\"\",\"pass\":\"\"},"
+      "\"bt\":{\"auto\":true,\"mac\":\"\",\"name\":\"\"},"
+      "\"library\":[{\"name\":\"My Mix\",\"items\":["
+      "{\"name\":\"Mix list\",\"kind\":\"youtube\",\"url\":\"https://youtube.com/playlist?list=PLdemo\","
+      "\"enabled\":true}]}],"
+      "\"stations\":[{\"name\":\"Radio\",\"items\":["
+      "{\"name\":\"Groove Salad\",\"kind\":\"stream\",\"url\":\"https://ice.example/groove.mp3\","
+      "\"enabled\":true}]}],"
+      "\"cloud\":{\"host\":\"\",\"code\":\"\",\"sync\":false,\"rev\":6}}";
+  writeFileStr(sanitizePath("/api/AB12CD"), cloudCfg2);
+  tap(BTN_CONFIRM);  // sync now
+  runMs(300);
+  CHECK(catalog.cloudRev == 6);
+  CHECK(catalog.stations[0].count == 1);
+  CHECK_STR(catalog.wifiSsid, "Home");
+  CHECK_STR(catalog.cloudCode, "AB12CD");  // identity preserved
+  CHECK_STR(ocrInvert(0).c_str(), "Config synced");
+
+  // hold OK = new pairing code
+  holdBtn(BTN_CONFIRM);
+  runMs(100);
+  CHECK(strlen(catalog.cloudCode) == 6);
+  CHECK(strcmp(catalog.cloudCode, "AB12CD") != 0);
+  tap(BTN_BACK);
+  trace("after pair");
+}
+
 static void scenario_selftest() {
   printf("[SIM] scenario: self-test screen\n");
   // menu row 5 = SELFTEST (opens + runs itself)
@@ -419,6 +487,7 @@ int main(int argc, char** argv) {
   scenario_play_station();
   scenario_library_play_m4a();
   scenario_wifi_flow();
+  scenario_cloud_pair();
   scenario_selftest();
   scenario_resolve_failure();
 

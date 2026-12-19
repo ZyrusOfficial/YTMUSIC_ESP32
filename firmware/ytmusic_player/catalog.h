@@ -73,6 +73,12 @@ struct Catalog {
   int libCount;
   Folder stations[kFolders];
   int staCount;
+  // cloud pairing (optional): the same config is edited on a web page and fetched from
+  // https://cloudHost/api/<cloudCode>; the code separates users, nothing else is private.
+  char cloudHost[65];
+  char cloudCode[9];
+  bool cloudSync;
+  uint32_t cloudRev;
 
   void clear() {
     memset(this, 0, sizeof(*this));
@@ -151,6 +157,15 @@ struct Catalog {
       doc.getString(doc.objGet(t, "name"), btName, sizeof(btName));
       if (btName[0] == 0) strcpy(btName, "YTMUSIC-ESP32");
     }
+    t = doc.objGet(root, "cloud");
+    if (t >= 0) {
+      doc.getString(doc.objGet(t, "host"), cloudHost, sizeof(cloudHost));
+      doc.getString(doc.objGet(t, "code"), cloudCode, sizeof(cloudCode));
+      bool b;
+      if (doc.getBool(doc.objGet(t, "sync"), &b)) cloudSync = b;
+      long v;
+      if (doc.getInt(doc.objGet(t, "rev"), &v) && v >= 0) cloudRev = (uint32_t)v;
+    }
     if (!parseSide(doc, doc.objGet(root, "library"), library, libCount)) return false;
     if (!parseSide(doc, doc.objGet(root, "stations"), stations, staCount)) return false;
     return true;
@@ -176,6 +191,12 @@ struct Catalog {
     o = serializeSide(out, max, o, "library", library, libCount);
     o += add(out, max, o, ",");
     o = serializeSide(out, max, o, "stations", stations, staCount);
+    o += add(out, max, o, ",\"cloud\":{\"host\":\"");
+    o += addEscaped(out, max, o, cloudHost);
+    o += add(out, max, o, "\",\"code\":\"");
+    o += addEscaped(out, max, o, cloudCode);
+    o += add(out, max, o, "\",\"sync\":%s,\"rev\":%u}", cloudSync ? "true" : "false",
+             (unsigned)cloudRev);
     o += add(out, max, o, "}");
     return o < max ? o : max - 1;
   }

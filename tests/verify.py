@@ -7,13 +7,15 @@ Runs, in order:
   3. simulator: the REAL firmware sketch against fake hardware (buttons/OLED/WiFi/BT/HTTP),
      verifying behavior through OCR of the pixels the display chip receives and PCM actually
      reaching the A2DP pull callback
-  4. helper tests (pure Python, localhost only)
+  4. cloudflare Pages Function tests (node, mock KV/R2)
+  5. helper tests (pytest, localhost only; pytest is auto-installed if missing)
 
 Usage: python3 tests/verify.py [--quick]   (--quick skips sanitizers)
 Exit code 0 = everything passed.
 """
 import argparse
 import pathlib
+import shutil
 import subprocess
 import sys
 
@@ -28,6 +30,10 @@ def step(name: str, cmd: list, **kw) -> bool:
         print(f"!!! STEP FAILED: {name} (exit {r.returncode})")
         return False
     return True
+
+
+def have_pytest() -> bool:
+    return subprocess.run([sys.executable, "-c", "import pytest"], capture_output=True).returncode == 0
 
 
 def main() -> int:
@@ -52,12 +58,20 @@ def main() -> int:
     ok &= step("simulator (build+run)", [sys.executable, "tests/sim/run_sim.py"] +
                (["--no-asan"] if args.quick else []))
 
-    pytest = [sys.executable, "-m", "pytest", "-q", "tools/ytmusic_helper"]
-    r = subprocess.run([sys.executable, "-m", "pytest", "--version"], capture_output=True)
-    if r.returncode == 0:
-        ok &= step("helper tests", pytest)
+    node = shutil.which("node")
+    if node:
+        ok &= step("cloudflare function tests", [node, "--test", "cloudflare/test_functions.mjs"])
     else:
-        print("\n=== helper tests ===\n(pytest not installed; running helper self-check instead)")
+        print("\n=== cloudflare function tests ===\n(node not found; skipped)")
+
+    if not have_pytest():
+        print("\n=== helper tests ===\n(pytest missing; installing from pypi)")
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--break-system-packages", "pytest"],
+                       capture_output=True)
+    if have_pytest():
+        ok &= step("helper tests", [sys.executable, "-m", "pytest", "-q", "tools/ytmusic_helper"])
+    else:
+        print("\n=== helper tests ===\n(pytest not available; running helper self-check instead)")
         ok &= step("helper self-check",
                    [sys.executable, "tools/ytmusic_helper/ythelp.py", "check"])
 

@@ -31,6 +31,7 @@ enum Screen : uint8_t {
   SCR_TEXTEDIT,
   SCR_RESOLVING,
   SCR_SELFTEST,
+  SCR_PAIR,
   SCR_MESSAGE
 };
 
@@ -53,7 +54,9 @@ enum ActionKind : uint8_t {
   ACT_RELOAD,        // reload config from flash / helper
   ACT_SELFTEST_RUN,
   ACT_SETTING,       // a = setting id, b = value
-  ACT_OPEN_URL       // text = url (m3u / helper probing)
+  ACT_OPEN_URL,      // text = url (m3u / helper probing)
+  ACT_SYNC,          // pull config from the pairing web page
+  ACT_NEW_CODE       // regenerate the pairing code
 };
 
 struct UiAction {
@@ -264,6 +267,14 @@ class UiModel {
           popList();
         }
         break;
+      case SCR_PAIR:
+        if (btn == BTN_BACK) {
+          screen_ = SCR_MENU;
+        } else if (btn == BTN_CONFIRM) {
+          pushAction(hold ? ACT_NEW_CODE : ACT_SYNC, 0, 0);
+          flash(hold ? "New pairing code" : "Syncing...", "", now);
+        }
+        break;
       case SCR_SELFTEST:
         if (btn == BTN_BACK) {
           screen_ = SCR_MENU;
@@ -320,6 +331,7 @@ class UiModel {
       case SCR_TEXTEDIT: renderText(c); break;
       case SCR_RESOLVING: renderResolving(c, now); break;
       case SCR_SELFTEST: renderSelftest(c); break;
+      case SCR_PAIR: renderPair(c); break;
       case SCR_MESSAGE: renderMessage(c); break;
     }
     if (msgUntil_ != 0 && now < msgUntil_) renderMessage(c);
@@ -408,9 +420,9 @@ class UiModel {
   }
 
   // ---- navigation helpers ----------------------------------------------------
-  static const int kMenuCount = 6;
+  static const int kMenuCount = 7;
   static const char* menuName(int i) {
-    static const char* names[kMenuCount] = {"LIBRARY", "STATIONS", "BLUETOOTH", "WIFI", "SETTINGS", "SELFTEST"};
+    static const char* names[kMenuCount] = {"LIBRARY", "STATIONS", "BLUETOOTH", "WIFI", "SETTINGS", "SELFTEST", "PAIR"};
     return names[i];
   }
 
@@ -450,6 +462,9 @@ class UiModel {
       case 5:
         screen_ = SCR_SELFTEST;
         pushAction(ACT_SELFTEST_RUN, 0, 0);
+        break;
+      case 6:
+        screen_ = SCR_PAIR;
         break;
     }
   }
@@ -911,6 +926,17 @@ class UiModel {
     snprintf(line, sizeof(line), "%.20s", resolveName_);
     c.text(0, 1, line);
     c.text(0, 2, "fetching tracks");
+  }
+
+  void renderPair(Canvas& c) {
+    const Catalog* k = cat_;
+    char line[32];
+    snprintf(line, sizeof(line), "PAIR: %.8s", k && k->cloudCode[0] ? k->cloudCode : "------");
+    c.text(0, 0, line);
+    snprintf(line, sizeof(line), "%.21s", k ? k->cloudHost : "");
+    c.text(0, 1, line);
+    c.text(0, 2, "OK: sync config");
+    c.text(0, 3, "hold OK: new code");
   }
 
   void renderSelftest(Canvas& c) {
