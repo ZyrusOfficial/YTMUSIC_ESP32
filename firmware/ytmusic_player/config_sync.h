@@ -28,9 +28,15 @@ struct ConfigSync {
     return HttpFetcher::get(url, out, max, timeoutMs);
   }
 
+  // Reusable heap staging copy (Catalog is ~47 KB - never on the 8 KB loop stack).
+  static Catalog& stage() {
+    static Catalog* p = new Catalog();
+    return *p;
+  }
+
   // Parse a fetched body and merge it into `cat`. Returns the new rev (>=0) or -1 on error.
   static int apply(Catalog& cat, const char* body, size_t len) {
-    Catalog fresh;
+    Catalog& fresh = stage();
     if (!fresh.parse(body, len)) return -1;
 
     // identity survives sync

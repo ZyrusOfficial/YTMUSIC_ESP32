@@ -417,4 +417,30 @@ class JsonDoc {
   }
 };
 
+// ---- grow-only heap arenas -------------------------------------------------
+// The ESP32 loop task has an 8 KB stack and DRAM is tight, so big parse/scratch
+// buffers live on the heap. The device is single-threaded and no parse runs
+// inside another parse, so one shared arena per type is safe.
+inline JsonTok* jsonToks(int n) {
+  static JsonTok* buf = nullptr;
+  static int cap = 0;
+  if (n > cap) {
+    delete[] buf;
+    buf = new JsonTok[n];
+    cap = n;
+  }
+  return buf;
+}
+
+inline char* scratchBuf(int n) {
+  static char* buf = nullptr;
+  static int cap = 0;
+  if (n > cap) {
+    delete[] buf;
+    buf = new char[n];
+    cap = n;
+  }
+  return buf;
+}
+
 }  // namespace yt

@@ -14,6 +14,11 @@ struct M3uItem {
 
 class M3uParser {
  public:
+  M3uParser() : items_(new M3uItem[32]), count_(0), hls_(false) { pendingName_[0] = 0; }
+  ~M3uParser() { delete[] items_; }
+  M3uParser(const M3uParser&) = delete;
+  M3uParser& operator=(const M3uParser&) = delete;
+
   // Parses #EXTINF / plain-URL lines (also handles [playlist] PLS). Returns the number of items
   // stored (stops at `max`). Detects HLS (segment lists) and reports it via isHls().
   int parse(const char* text) {
@@ -65,7 +70,7 @@ class M3uParser {
   const M3uItem& item(int i) const { return items_[i]; }
 
  private:
-  M3uItem items_[32];
+  M3uItem* items_;
   int count_;
   bool hls_;
   char pendingName_[64];
