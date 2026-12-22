@@ -1,328 +1,959 @@
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>YTMUSIC ESP32 — my music</title>
-<style>
-  :root { color-scheme: dark; }
-  * { box-sizing: border-box; }
-  body { margin: 0 auto; max-width: 860px; padding: 16px; font: 15px/1.5 system-ui, sans-serif;
-         background: #14161a; color: #e8e8ea; }
-  h1 { font-size: 20px; margin: 4px 0 2px; }
-  h2 { font-size: 16px; margin: 26px 0 8px; color: #9ecbff; }
-  .sub { color: #9aa0aa; font-size: 13px; margin-bottom: 14px; }
-  .card { background: #1d2026; border: 1px solid #2a2e36; border-radius: 10px; padding: 14px; margin: 10px 0; }
-  label { display: block; font-size: 12px; color: #9aa0aa; margin: 8px 0 2px; }
-  input[type=text], input[type=url], input[type=password], input[type=number], select {
-    width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid #343a44;
-    background: #12141a; color: inherit; font-size: 14px; }
-  input[type=range] { width: 100%; }
-  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-  .row > * { flex: 1; min-width: 120px; }
-  button { padding: 9px 14px; border-radius: 8px; border: 1px solid #3a5876; background: #24405e;
-           color: #dceaff; font-size: 14px; cursor: pointer; }
-  button.alt { background: #262a32; border-color: #3a3f4a; color: #cdd2da; }
-  button.danger { background: #4a2226; border-color: #6d3238; color: #ffd9dc; }
-  button:hover { filter: brightness(1.15); }
-  .item { border: 1px solid #2c313a; border-radius: 8px; padding: 10px; margin: 8px 0; background: #181b21; }
-  .item .row { margin-top: 4px; }
-  .folder { border-left: 3px solid #3a5876; padding-left: 10px; margin: 14px 0; }
-  .status { padding: 10px 12px; border-radius: 8px; margin: 10px 0; display: none; white-space: pre-wrap; }
-  .status.ok { display: block; background: #16351f; color: #b9f0c6; }
-  .status.err { display: block; background: #3d1c20; color: #ffc9cd; }
-  .check { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; min-width: 0; }
-  .check input { width: auto; }
-  .small { font-size: 12px; color: #9aa0aa; }
-  code { background: #242830; padding: 1px 6px; border-radius: 5px; }
-</style>
-</head>
-<body>
-<h1>&#127925; YTMUSIC ESP32 — my music</h1>
-<div class="sub">Type the code from your device's <b>PAIR</b> screen. Everything you put here is what the
-device plays &mdash; YouTube collections and radio links stream online; uploaded files are yours.</div>
-
-<div class="card">
-  <div class="row">
-    <div>
-      <label>Device pairing code (shown on the PAIR screen)</label>
-      <input type="text" id="code" placeholder="e.g. AB12CD" maxlength="12" autocomplete="off">
-    </div>
-    <div style="flex:0 0 auto">
-      <label>&nbsp;</label>
-      <button onclick="load()">Load</button>
-    </div>
-    <div style="flex:0 0 auto">
-      <label>&nbsp;</label>
-      <button class="alt" onclick="save()">Save to device</button>
-    </div>
-  </div>
-  <div class="small" style="margin-top:6px">Your list address: <code id="myurl"></code></div>
-  <div class="status" id="status"></div>
-</div>
-
-<h2>Settings</h2>
-<div class="card">
-  <div class="row">
-    <div><label>Volume <span id="volval">80</span>%</label>
-      <input type="range" id="volume" min="0" max="100" value="80" oninput="volval.textContent=this.value"></div>
-    <div class="check" style="flex:0 0 auto"><input type="checkbox" id="shuffle"><label for="shuffle" style="margin:0">Shuffle</label></div>
-    <div><label>Repeat</label>
-      <select id="repeat"><option value="off">off</option><option value="all">all</option><option value="one">one</option></select></div>
-  </div>
-  <label>Resolver 1 (Piped API) &mdash; used to read YouTube without an account</label>
-  <input type="url" id="res0" value="https://pipedapi.kavin.rocks">
-  <label>Resolver 2 (fallback)</label>
-  <input type="url" id="res1" value="https://pipedapi.leptons.xyz">
-</div>
-
-<h2>Library &mdash; YouTube collections</h2>
-<div class="sub">Paste playlist / video / channel links. No YouTube account needed.</div>
-<div id="library"></div>
-<button class="alt" onclick="addFolder('library')">+ folder</button>
-
-<h2>Stations &mdash; radio &amp; live streams</h2>
-<div class="sub">YouTube live / 24-7 stream links (played like radio stations), or direct MP3/AAC stream URLs.</div>
-<div id="stations"></div>
-<button class="alt" onclick="addFolder('stations')">+ folder</button>
-
-<h2>Upload your own audio (optional)</h2>
-<div class="card">
-  <div class="small">Uploads an m4a/mp3 to storage and adds it to the folder you pick. Small files only
-  (25 MB). Use <code>.mp3</code> or faststart <code>.m4a</code> for best results.</div>
-  <div class="row">
-    <div><label>File</label><input type="file" id="upfile" accept=".mp3,.m4a,.aac,.ogg,.flac"></div>
-    <div><label>Add to folder</label><select id="upfolder"></select></div>
-    <div style="flex:0 0 auto"><label>&nbsp;</label><button onclick="upload()">Upload &amp; add</button></div>
-  </div>
-</div>
-
-<h2>WiFi (optional, saves re-typing on the device)</h2>
-<div class="card">
-  <div class="row">
-    <div><label>Network name</label><input type="text" id="wifissid" maxlength="32"></div>
-    <div><label>Password</label><input type="password" id="wifipass" maxlength="64"></div>
-  </div>
-  <div class="small">Left empty, the device keeps whatever it already has.</div>
-</div>
-
-<div class="card">
-  <button class="alt" onclick="save()">Save to device</button>
-  <button class="danger" onclick="resetAll()">Start over (empty list)</button>
-  <div class="small" style="margin-top:8px">The device picks changes up on its next sync (boot or
-  <b>PAIR &rarr; OK</b>). It keeps working offline with the last saved list.</div>
-</div>
-
-<script>
-const $ = (id) => document.getElementById(id);
-const KINDS = [["youtube", "YouTube link"], ["stream", "Radio / stream URL"],
-               ["m3u", "m3u playlist URL"], ["helper", "Hosted file URL"]];
-let cfg = null;
-
-function status(msg, ok = true) {
-  const el = $("status");
-  el.textContent = msg;
-  el.className = "status " + (ok ? "ok" : "err");
-}
-
-function code() { return $("code").value.trim().toUpperCase(); }
-
-function itemEl(side, folderIdx, item) {
-  const div = document.createElement("div");
-  div.className = "item";
-  div.innerHTML = `
-    <div class="row">
-      <div class="check" style="flex:0 0 auto">
-        <input type="checkbox" ${item.enabled ? "checked" : ""} data-f="enabled">
-        <label style="margin:0">on</label>
-      </div>
-      <div><label>Name</label><input type="text" data-f="name" maxlength="48" value=""></div>
-      <div style="flex:0 0 150px"><label>Kind</label><select data-f="kind"></select></div>
-    </div>
-    <label>URL</label>
-    <input type="url" data-f="url" value="">
-    <div style="text-align:right"><button class="danger" onclick="this.closest('.item').remove();refreshFolders()">remove</button></div>`;
-  div.querySelector('[data-f=name]').value = item.name ?? "";
-  div.querySelector('[data-f=url]').value = item.url ?? "";
-  const sel = div.querySelector('[data-f=kind]');
-  for (const [v, label] of KINDS) {
-    const o = document.createElement("option");
-    o.value = v; o.textContent = label;
-    if ((item.kind ?? "youtube") === v) o.selected = true;
-    sel.appendChild(o);
-  }
-  return div;
-}
-
-function folderEl(side, folder) {
-  const div = document.createElement("div");
-  div.className = "folder";
-  const head = document.createElement("div");
-  head.className = "row";
-  head.innerHTML = `<div><label>Folder name</label>
-      <input type="text" data-f="folder-name" maxlength="32"></div>
-    <div style="flex:0 0 auto"><label>&nbsp;</label>
-      <button class="alt" data-f="add">+ item</button>
-      <button class="danger" data-f="del">remove folder</button></div>`;
-  head.querySelector("input").value = folder.name ?? "";
-  div.appendChild(head);
-  const items = document.createElement("div");
-  items.dataset.f = "items";
-  div.appendChild(items);
-  for (const it of folder.items ?? []) items.appendChild(itemEl(side, 0, it));
-  head.querySelector('[data-f=add]').onclick = () => {
-    items.appendChild(itemEl(side, 0, { name: "", kind: "youtube", url: "", enabled: true }));
-    refreshFolders();
-  };
-  head.querySelector('[data-f=del]').onclick = () => { div.remove(); refreshFolders(); };
-  return div;
-}
-
-function addFolder(side, folder) {
-  $(side).appendChild(folderEl(side, folder ?? { name: "", items: [] }));
-  refreshFolders();
-}
-
-function refreshFolders() {
-  const sel = $("upfolder");
-  sel.innerHTML = "";
-  for (const side of ["library", "stations"]) {
-    for (const folder of $(side).querySelectorAll(".folder")) {
-      const name = folder.querySelector('[data-f=folder-name]').value || "(unnamed)";
-      const o = document.createElement("option");
-      o.value = side + "|" + name;
-      o.textContent = (side === "library" ? "Library: " : "Stations: ") + name;
-      sel.appendChild(o);
-    }
-  }
-}
-
-function collect() {
-  const side = (id) =>
-    [...$(id).querySelectorAll(".folder")].map((f) => ({
-      name: f.querySelector('[data-f=folder-name]').value.trim() || "Folder",
-      items: [...f.querySelectorAll(".item")].map((it) => ({
-        name: it.querySelector('[data-f=name]').value.trim() || "Item",
-        kind: it.querySelector('[data-f=kind]').value,
-        url: it.querySelector('[data-f=url]').value.trim(),
-        enabled: it.querySelector('[data-f=enabled]').checked,
-      })).filter((it) => it.url),
-    }));
-  return {
-    schema: 1,
-    configVersion: 1,
-    settings: {
-      volume: +$("volume").value,
-      shuffle: $("shuffle").checked,
-      repeat: $("repeat").value,
-      resolvers: [$("res0").value.trim(), $("res1").value.trim()].filter(Boolean),
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>YTMUSIC ESP32</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'light-primary': '#7B4400',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#9A5B13',
+        'light-on-primary-container': '#FFFFFF',
+        'light-secondary': '#486366',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#C8E5E9',
+        'light-on-secondary-container': '#193437',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000A',
+        'light-success': '#166534',
+        'light-on-success': '#FFFFFF',
+        'light-success-container': '#DCFCE7',
+        'light-on-success-container': '#14532D',
+        'light-background': '#EAE6DE',
+        'light-on-background': '#1B1C19',
+        'light-surface': '#EAE6DE',
+        'light-surface-container-lowest': '#FAF8F4',
+        'light-surface-container-low': '#F4F1EA',
+        'light-surface-container': '#ECE8DF',
+        'light-surface-container-high': '#E3DFD5',
+        'light-surface-container-highest': '#DAD5C9',
+        'light-on-surface': '#1B1C19',
+        'light-on-surface-variant': '#4F4236',
+        'light-outline': '#7D6E60',
+        'light-outline-variant': '#C9BEB0',
+        'light-inverse-surface': '#30312E',
+        'light-inverse-on-surface': '#F2F1EC',
+        'dark-primary': '#FFB875',
+        'dark-on-primary': '#4B2800',
+        'dark-primary-container': '#9A5B13',
+        'dark-on-primary-container': '#FFE7D5',
+        'dark-secondary': '#AFCCCF',
+        'dark-on-secondary': '#193437',
+        'dark-secondary-container': '#304B4E',
+        'dark-on-secondary-container': '#E4E2DD',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-success': '#86EFAC',
+        'dark-on-success': '#052E16',
+        'dark-success-container': '#14532D',
+        'dark-on-success-container': '#DCFCE7',
+        'dark-background': '#131411',
+        'dark-on-background': '#E4E2DD',
+        'dark-surface': '#131411',
+        'dark-surface-container-lowest': '#0E0E0C',
+        'dark-surface-container-low': '#1B1C19',
+        'dark-surface-container': '#1F201D',
+        'dark-surface-container-high': '#2A2A27',
+        'dark-surface-container-highest': '#353532',
+        'dark-on-surface': '#E4E2DD',
+        'dark-on-surface-variant': '#D7C3B3',
+        'dark-outline': '#A08D7F',
+        'dark-outline-variant': '#524438',
+        'dark-inverse-surface': '#E4E2DD',
+        'dark-inverse-on-surface': '#30312E',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '8px',
+        'md': '8px',
+        'lg': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '48px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Crimson Pro"', 'sans-serif'],
+        'headline': ['"Crimson Pro"', 'sans-serif'],
+        'title': ['"Commissioner"', 'sans-serif'],
+        'body': ['"Commissioner"', 'sans-serif'],
+        'label': ['"Commissioner"', 'sans-serif'],
+        'mono': ['"Spline Sans Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-md': ['38px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '600' }],
+        'display-md-mobile': ['30px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '600' }],
+        'headline-lg': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '600' }],
+        'headline-md': ['22px', { lineHeight: '28px', letterSpacing: '-0.1px', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '19px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.3px', fontWeight: '600' }],
+        'mono-lg': ['16px', { lineHeight: '24px', letterSpacing: '1.8px', fontWeight: '600' }],
+        'mono-sm': ['12px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'surface-enter': '220ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
     },
-    wifi: { ssid: $("wifissid").value, pass: $("wifipass").value },
-    bt: cfg?.bt ?? { auto: true, mac: "", name: "" },
-    library: side("library"),
-    stations: side("stations"),
-    cloud: cfg?.cloud ?? { host: "", code: "", sync: false, rev: 0 },
-  };
-}
-
-function render() {
-  $("volume").value = cfg.settings?.volume ?? 80;
-  $("volval").textContent = $("volume").value;
-  $("shuffle").checked = !!cfg.settings?.shuffle;
-  $("repeat").value = cfg.settings?.repeat ?? "off";
-  $("res0").value = cfg.settings?.resolvers?.[0] ?? "https://pipedapi.kavin.rocks";
-  $("res1").value = cfg.settings?.resolvers?.[1] ?? "https://pipedapi.leptons.xyz";
-  $("wifissid").value = cfg.wifi?.ssid ?? "";
-  $("wifipass").value = cfg.wifi?.pass ?? "";
-  $("library").innerHTML = "";
-  $("stations").innerHTML = "";
-  for (const side of ["library", "stations"])
-    for (const f of cfg[side] ?? []) addFolder(side, f);
-  if (!(cfg.library ?? []).length) addFolder("library");
-  if (!(cfg.stations ?? []).length) addFolder("stations");
-  refreshFolders();
-}
-
-async function load() {
-  if (!code()) return status("Enter the code from the device's PAIR screen first.", false);
-  try {
-    const r = await fetch("/api/" + code());
-    if (r.status === 404) {
-      cfg = { schema: 1, settings: {}, library: [], stations: [] };
-      render();
-      return status("No list yet for this code — starting fresh. Set it up and press Save.");
-    }
-    if (!r.ok) throw new Error(await r.text());
-    cfg = await r.json();
-    render();
-    status(`Loaded. Revision ${cfg.cloud?.rev ?? 0}. Edit anything and press Save.`);
-  } catch (e) {
-    status("Load failed: " + e.message, false);
-  }
-}
-
-async function save() {
-  if (!code()) return status("Enter the code from the device's PAIR screen first.", false);
-  try {
-    const r = await fetch("/api/" + code(), {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(collect()),
-    });
-    const out = await r.json();
-    if (!r.ok) throw new Error((out.problems ?? [out.error]).join("; "));
-    status(`Saved (revision ${out.rev}). The device syncs at next boot or via PAIR > OK.`);
-  } catch (e) {
-    status("Save failed: " + e.message, false);
-  }
-}
-
-async function upload() {
-  const file = $("upfile").files[0];
-  const target = $("upfolder").value;
-  if (!file) return status("Choose a file first.", false);
-  if (!code()) return status("Enter the device code first.", false);
-  if (!target) return status("Add a folder first.", false);
-  try {
-    const r = await fetch(`/api/${code()}/file/${encodeURIComponent(file.name)}`, {
-      method: "PUT", body: file,
-    });
-    const out = await r.json();
-    if (!r.ok) throw new Error(out.error ?? "upload failed");
-    const [side, folderName] = target.split("|");
-    const folder = [...$(side).querySelectorAll(".folder")]
-      .find((f) => (f.querySelector('[data-f=folder-name]').value.trim() || "Folder") === folderName);
-    folder.querySelector('[data-f=items]').appendChild(
-      itemEl(side, 0, {
-        name: file.name.replace(/\.[^.]+$/, ""),
-        kind: "helper",
-        url: location.origin + out.url,
-        enabled: true,
-      }),
-    );
-    status(`Uploaded ${file.name}. It is in the folder now — press Save to finish.`);
-  } catch (e) {
-    status("Upload failed: " + e.message, false);
-  }
-}
-
-function resetAll() {
-  if (!confirm("Replace everything with an empty list?")) return;
-  cfg = { schema: 1, settings: {}, library: [], stations: [] };
-  render();
-  status("Cleared. Press Save to push this to the device.");
-}
-
-// deep-link: /?code=AB12CD opens the list directly
-const params = new URLSearchParams(location.search);
-if (params.get("code")) {
-  $("code").value = params.get("code").toUpperCase();
-  load();
-}
-$("myurl").textContent = location.origin + "/?code=XXXXXXXX";
-$("code").addEventListener("input", () => {
-  $("myurl").textContent = location.origin + "/?code=" + (code() || "XXXXXXXX");
-});
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
 </script>
-</body>
-</html>
+  <link href="https://fonts.googleapis.com/css2?family=Crimson+Pro:wght@500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Commissioner:wght@400;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Spline+Sans+Mono:wght@400;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem('ytmusic-theme');
+        if (t === 'dark' || (!t && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+          document.documentElement.classList.add('dark');
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body class="bg-light-surface text-light-on-surface font-body antialiased min-h-[1024px] dark:bg-dark-surface dark:text-dark-on-surface" data-stitch-vh="min-h-[1024px]===min-h-screen">
+  <div class="min-h-[1024px] flex flex-col" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Architectural Top Console & Pairing Deck -->
+    <header class="sticky top-0 z-30 bg-light-surface-container-low border-b border-light-outline-variant dark:bg-dark-surface-container-low dark:border-dark-outline-variant">
+      <div class="max-w-7xl mx-auto px-gutter-lg py-gutter-lg flex flex-col gap-gutter-md">
+        <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-gutter-lg">
+          <!-- Editorial Brand Identity -->
+          <div class="flex items-start gap-gutter-md">
+            <div class="w-11 h-11 rounded-lg bg-light-primary text-light-on-primary flex items-center justify-center shrink-0 dark:bg-dark-primary dark:text-dark-on-primary">
+              <span class="material-symbols-outlined text-[22px]" aria-hidden="true">music_note</span>
+            </div>
+            <div class="flex flex-col gap-gutter-xs">
+              <div class="flex flex-wrap items-center gap-gutter-sm">
+                <h1 class="font-headline text-display-md text-light-on-surface text-balance dark:text-dark-on-surface" data-design-text-token="display-md">
+                  YTMUSIC ESP32
+                </h1>
+                <span class="px-2.5 py-0.5 rounded-full bg-light-surface-container border border-light-outline-variant text-light-on-surface-variant font-mono text-mono-sm dark:bg-dark-surface-container-high dark:border-dark-outline-variant dark:text-dark-on-surface-variant" data-design-text-token="mono-sm">
+                  my music
+                </span>
+                <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-light-success-container text-light-on-success-container font-label text-label-sm dark:bg-dark-success-container dark:text-dark-on-success-container">
+                  <span class="w-1.5 h-1.5 rounded-full bg-light-success dark:bg-dark-success" aria-hidden="true"></span>
+                  <span data-design-text-token="label-sm">Ready to sync</span>
+                </span>
+              </div>
+              <p class="text-body-sm text-light-on-surface-variant max-w-prose text-pretty dark:text-dark-on-surface-variant" data-design-text-token="body-sm">
+                Type the code from your device&#39;s <strong class="font-label text-light-on-surface dark:text-dark-on-surface">PAIR</strong> screen. Everything you put here is what the device plays — YouTube collections and radio links stream online; uploaded files are yours.
+              </p>
+            </div>
+          </div>
+
+          <!-- Pairing Controls -->
+          <div class="flex flex-wrap items-end gap-gutter-sm shrink-0">
+            <label data-component-id="input-field-icon" data-component-type="input-field" data-component-variant="with-icon" class="flex flex-col gap-gutter-xs">
+              <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="label-sm">Device pairing code</span>
+              <div class="relative flex items-center">
+                <span class="material-symbols-outlined text-[18px] text-light-on-surface-variant absolute left-3 pointer-events-none dark:text-dark-on-surface-variant" aria-hidden="true">qr_code_2</span>
+                <input id="pairing-code-input" type="text" maxlength="12" placeholder="e.g. AB12CD" class="w-44 rounded bg-light-surface-container-low border border-light-outline-variant pl-10 pr-3 py-2 font-mono text-mono-lg uppercase text-light-on-surface placeholder:text-light-outline focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:bg-light-surface-container-lowest transition-colors duration-state-change dark:bg-dark-surface-container-lowest dark:border-dark-outline-variant dark:text-dark-on-surface dark:placeholder:text-dark-outline dark:focus:border-dark-primary dark:focus:ring-dark-primary">
+              </div>
+            </label>
+
+            <button id="btn-load-code" data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-2.5 rounded bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant font-label text-label-lg hover:bg-light-surface-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary transition-colors duration-state-change ease-state-change dark:bg-dark-surface-container dark:text-dark-on-surface dark:border-dark-outline-variant dark:hover:bg-dark-surface-container-high dark:focus-visible:outline-dark-primary">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">download</span>
+              <span data-design-text-token="label-lg">Load</span>
+            </button>
+
+            <button id="btn-save-top" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-2.5 rounded bg-light-primary text-light-on-primary font-label text-label-lg hover:bg-light-primary-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary transition-colors duration-state-change ease-state-change dark:bg-dark-primary dark:text-dark-on-primary dark:hover:bg-dark-primary-container dark:hover:text-dark-on-primary-container dark:focus-visible:outline-dark-primary">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">cloud_upload</span>
+              <span data-design-text-token="label-lg">Save to device</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Telemetry List Address Bar -->
+        <div class="flex flex-wrap items-center justify-between gap-gutter-sm px-gutter-md py-2 rounded bg-light-surface-container-low border border-light-outline-variant dark:bg-dark-surface-container-lowest dark:border-dark-outline-variant">
+          <div class="flex flex-wrap items-center gap-gutter-sm min-w-0">
+            <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="label-sm">Your list address:</span>
+            <code id="list-address-text" class="font-mono text-mono-sm text-light-on-surface break-all dark:text-dark-on-surface" data-design-text-token="mono-sm">
+              https://ytmusic-esp32.pages.dev/?code=XXXXXXXX
+            </code>
+          </div>
+          <button id="btn-copy-address" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Copy list address" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface-variant hover:text-light-on-surface hover:bg-light-surface-container font-label text-label-sm transition-colors duration-state-change dark:bg-dark-surface-container dark:border-dark-outline-variant dark:text-dark-on-surface-variant dark:hover:text-dark-on-surface dark:hover:bg-dark-surface-container-high">
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">content_copy</span>
+            <span data-design-text-token="label-sm">Copy URL</span>
+          </button>
+          <button id="btn-theme" type="button" aria-label="Toggle color theme" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container font-label text-label-sm transition-colors duration-state-change">
+            <span id="theme-icon" class="material-symbols-outlined text-[18px]" aria-hidden="true">dark_mode</span>
+            <span data-design-text-token="label-sm">Theme</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Two-Column Atelier Workspace -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-gutter-lg pt-gutter-xl pb-24">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-gutter-xl items-start">
+
+        <!-- LEFT 7 COLUMNS: Media Collections & Uploads -->
+        <div class="lg:col-span-7 flex flex-col gap-gutter-lg">
+
+          <!-- 1. Library — YouTube collections -->
+          <section data-component-id="card-elevated" data-component-type="card" data-component-variant="outlined" class="bg-light-surface-container-low border border-light-outline-variant rounded-lg p-gutter-lg flex flex-col gap-gutter-md dark:bg-dark-surface-container-low dark:border-dark-outline-variant">
+            <header class="flex flex-wrap items-start justify-between gap-gutter-md border-b border-light-outline-variant pb-gutter-md dark:border-dark-outline-variant">
+              <div class="flex flex-col gap-gutter-xs">
+                <div class="flex items-center gap-gutter-sm">
+                  <span class="material-symbols-outlined text-[20px] text-light-primary dark:text-dark-primary" aria-hidden="true">subscriptions</span>
+                  <h2 class="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface" data-design-text-token="headline-md">
+                    Library — YouTube collections
+                  </h2>
+                </div>
+                <p class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="body-sm">
+                  Paste playlist / video / channel links. No YouTube account needed.
+                </p>
+              </div>
+              <button id="btn-add-yt-folder" data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="inline-flex items-center justify-center gap-gutter-sm px-3 py-2 rounded bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant font-label text-label-lg hover:bg-light-surface-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary transition-colors duration-state-change ease-state-change dark:bg-dark-surface-container dark:text-dark-on-surface dark:border-dark-outline-variant dark:hover:bg-dark-surface-container-high dark:focus-visible:outline-dark-primary">
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">create_new_folder</span>
+                <span data-design-text-token="label-lg">+ folder</span>
+              </button>
+            </header>
+
+            <form id="form-new-yt-folder" hidden class="flex flex-wrap items-center gap-gutter-sm p-3 rounded bg-light-surface-container-low border border-light-outline-variant dark:bg-dark-surface-container-lowest dark:border-dark-outline-variant">
+              <input id="input-new-yt-folder" type="text" placeholder="Folder name (e.g. Evening Vinyl)" class="flex-1 min-w-[200px] rounded bg-light-surface-container-lowest border border-light-outline-variant px-3 py-2 text-body-md text-light-on-surface placeholder:text-light-outline focus:border-light-primary focus:ring-1 focus:ring-light-primary dark:bg-dark-surface-container dark:border-dark-outline-variant dark:text-dark-on-surface dark:placeholder:text-dark-outline dark:focus:border-dark-primary dark:focus:ring-dark-primary">
+              <button type="submit" class="px-3 py-2 rounded bg-light-primary text-light-on-primary font-label text-label-lg hover:bg-light-primary-container dark:bg-dark-primary dark:text-dark-on-primary dark:hover:bg-dark-primary-container dark:hover:text-dark-on-primary-container">
+                <span data-design-text-token="label-lg">Create folder</span>
+              </button>
+              <button id="btn-cancel-yt-folder" type="button" class="px-3 py-2 rounded bg-light-surface-container text-light-on-surface-variant font-label text-label-lg hover:bg-light-surface-container-high dark:bg-dark-surface-container-high dark:text-dark-on-surface-variant">
+                <span data-design-text-token="label-lg">Cancel</span>
+              </button>
+            </form>
+
+            <div id="yt-folders-list" class="flex flex-col gap-gutter-md"></div>
+          </section>
+
+          <!-- 2. Stations — radio &amp; live streams -->
+          <section data-component-id="card-elevated" data-component-type="card" data-component-variant="outlined" class="bg-light-surface-container-low border border-light-outline-variant rounded-lg p-gutter-lg flex flex-col gap-gutter-md dark:bg-dark-surface-container-low dark:border-dark-outline-variant">
+            <header class="flex flex-wrap items-start justify-between gap-gutter-md border-b border-light-outline-variant pb-gutter-md dark:border-dark-outline-variant">
+              <div class="flex flex-col gap-gutter-xs">
+                <div class="flex items-center gap-gutter-sm">
+                  <span class="material-symbols-outlined text-[20px] text-light-secondary dark:text-dark-secondary" aria-hidden="true">radio</span>
+                  <h2 class="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface" data-design-text-token="headline-md">
+                    Stations — radio &amp; live streams
+                  </h2>
+                </div>
+                <p class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="body-sm">
+                  YouTube live / 24-7 stream links (played like radio stations), or direct MP3/AAC stream URLs.
+                </p>
+              </div>
+              <button id="btn-add-radio-folder" data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="inline-flex items-center justify-center gap-gutter-sm px-3 py-2 rounded bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant font-label text-label-lg hover:bg-light-surface-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary transition-colors duration-state-change ease-state-change dark:bg-dark-surface-container dark:text-dark-on-surface dark:border-dark-outline-variant dark:hover:bg-dark-surface-container-high dark:focus-visible:outline-dark-primary">
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">create_new_folder</span>
+                <span data-design-text-token="label-lg">+ folder</span>
+              </button>
+            </header>
+
+            <form id="form-new-radio-folder" hidden class="flex flex-wrap items-center gap-gutter-sm p-3 rounded bg-light-surface-container-low border border-light-outline-variant dark:bg-dark-surface-container-lowest dark:border-dark-outline-variant">
+              <input id="input-new-radio-folder" type="text" placeholder="Station group name (e.g. Late Night Jazz)" class="flex-1 min-w-[200px] rounded bg-light-surface-container-lowest border border-light-outline-variant px-3 py-2 text-body-md text-light-on-surface placeholder:text-light-outline focus:border-light-primary focus:ring-1 focus:ring-light-primary dark:bg-dark-surface-container dark:border-dark-outline-variant dark:text-dark-on-surface dark:placeholder:text-dark-outline dark:focus:border-dark-primary dark:focus:ring-dark-primary">
+              <button type="submit" class="px-3 py-2 rounded bg-light-primary text-light-on-primary font-label text-label-lg hover:bg-light-primary-container dark:bg-dark-primary dark:text-dark-on-primary dark:hover:bg-dark-primary-container dark:hover:text-dark-on-primary-container">
+                <span data-design-text-token="label-lg">Create folder</span>
+              </button>
+              <button id="btn-cancel-radio-folder" type="button" class="px-3 py-2 rounded bg-light-surface-container text-light-on-surface-variant font-label text-label-lg hover:bg-light-surface-container-high dark:bg-dark-surface-container-high dark:text-dark-on-surface-variant">
+                <span data-design-text-token="label-lg">Cancel</span>
+              </button>
+            </form>
+
+            <div id="radio-folders-list" class="flex flex-col gap-gutter-md"></div>
+          </section>
+
+          <!-- 3. Upload your own audio (optional) -->
+          <section data-component-id="card-elevated" data-component-type="card" data-component-variant="outlined" class="bg-light-surface-container-low border border-light-outline-variant rounded-lg p-gutter-lg flex flex-col gap-gutter-md dark:bg-dark-surface-container-low dark:border-dark-outline-variant">
+            <header class="flex flex-col gap-gutter-xs border-b border-light-outline-variant pb-gutter-md dark:border-dark-outline-variant">
+              <div class="flex items-center gap-gutter-sm">
+                <span class="material-symbols-outlined text-[20px] text-light-on-surface dark:text-dark-on-surface" aria-hidden="true">audio_file</span>
+                <h2 class="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface" data-design-text-token="headline-md">
+                  Upload your own audio (optional)
+                </h2>
+              </div>
+              <p class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="body-sm">
+                Uploads an m4a/mp3 to storage and adds it to the folder you pick. Small files only (25 MB). Use <code class="font-mono text-mono-sm bg-light-surface-container px-1.5 py-0.5 rounded dark:bg-dark-surface-container-high">.mp3</code> or faststart <code class="font-mono text-mono-sm bg-light-surface-container px-1.5 py-0.5 rounded dark:bg-dark-surface-container-high">.m4a</code> for best results.
+              </p>
+            </header>
+
+            <div class="grid grid-cols-1 md:grid-cols-12 gap-gutter-md items-end">
+              <div class="md:col-span-4 flex flex-col gap-gutter-xs">
+                <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="label-sm">Audio file (.mp3 / .m4a)</span>
+                <label class="flex items-center gap-gutter-sm px-3 py-2 rounded bg-light-surface-container-low border border-light-outline-variant cursor-pointer hover:bg-light-surface-container transition-colors duration-state-change dark:bg-dark-surface-container-lowest dark:border-dark-outline-variant dark:hover:bg-dark-surface-container">
+                  <span class="material-symbols-outlined text-[18px] text-light-primary shrink-0 dark:text-dark-primary" aria-hidden="true">attach_file</span>
+                  <span id="upload-file-name" class="text-body-sm text-light-on-surface-variant truncate dark:text-dark-on-surface-variant" data-design-text-token="body-sm">Choose File — No file chosen</span>
+                  <input id="upload-file-input" type="file" accept=".mp3,.m4a,audio/mpeg,audio/mp4" class="sr-only">
+                </label>
+              </div>
+
+              <label class="md:col-span-4 flex flex-col gap-gutter-xs">
+                <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="label-sm">Add to folder</span>
+                <select id="upload-folder-select" class="w-full rounded bg-light-surface-container-low border border-light-outline-variant px-3 py-2 text-body-md text-light-on-surface focus:border-light-primary focus:ring-1 focus:ring-light-primary dark:bg-dark-surface-container-lowest dark:border-dark-outline-variant dark:text-dark-on-surface dark:focus:border-dark-primary dark:focus:ring-dark-primary"></select>
+              </label>
+
+              <div class="md:col-span-4">
+                <button id="btn-upload-add" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-2 rounded bg-light-primary text-light-on-primary font-label text-label-lg hover:bg-light-primary-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary transition-colors duration-state-change ease-state-change dark:bg-dark-primary dark:text-dark-on-primary dark:hover:bg-dark-primary-container dark:hover:text-dark-on-primary-container dark:focus-visible:outline-dark-primary">
+                  <span class="material-symbols-outlined text-[18px]" aria-hidden="true">upload</span>
+                  <span data-design-text-token="label-lg">Upload &amp; add</span>
+                </button>
+              </div>
+            </div>
+          </section>
+
+        </div>
+
+        <!-- RIGHT 5 COLUMNS: Hardware Control Rack -->
+        <aside class="lg:col-span-5 flex flex-col gap-gutter-lg">
+
+          <!-- 4. Settings -->
+          <section data-component-id="card-elevated" data-component-type="card" data-component-variant="outlined" class="bg-light-surface-container-low border border-light-outline-variant rounded-lg p-gutter-lg flex flex-col gap-gutter-md dark:bg-dark-surface-container-low dark:border-dark-outline-variant">
+            <header class="flex items-center gap-gutter-sm border-b border-light-outline-variant pb-gutter-md dark:border-dark-outline-variant">
+              <span class="material-symbols-outlined text-[20px] text-light-on-surface dark:text-dark-on-surface" aria-hidden="true">tune</span>
+              <h2 class="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface" data-design-text-token="headline-md">
+                Settings
+              </h2>
+            </header>
+
+            <label data-component-id="slider-continuous" data-component-type="slider" data-component-variant="continuous" class="flex flex-col gap-gutter-sm p-3 rounded bg-light-surface-container-low border border-light-outline-variant dark:bg-dark-surface-container-lowest dark:border-dark-outline-variant">
+              <div class="flex items-center justify-between">
+                <div class="flex items-center gap-gutter-xs">
+                  <span class="material-symbols-outlined text-[18px] text-light-on-surface-variant dark:text-dark-on-surface-variant" aria-hidden="true">volume_up</span>
+                  <span class="font-label text-label-sm text-light-on-surface dark:text-dark-on-surface" data-design-text-token="label-sm">Volume</span>
+                </div>
+                <span id="volume-readout" class="font-mono text-mono-sm text-light-primary tabular-nums dark:text-dark-primary" data-design-text-token="mono-sm">80%</span>
+              </div>
+              <input id="volume-slider" type="range" min="0" max="100" value="80" step="1" class="w-full h-2 rounded-full bg-light-surface-container-highest accent-light-primary cursor-pointer dark:bg-dark-surface-container-highest dark:accent-dark-primary">
+            </label>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
+              <div data-component-id="toggle-label" data-component-type="toggle" data-component-variant="with-label" class="flex items-center justify-between gap-gutter-sm bg-light-surface-container-low border border-light-outline-variant rounded px-3 py-2.5 dark:bg-dark-surface-container-lowest dark:border-dark-outline-variant">
+                <div class="flex items-center gap-gutter-xs">
+                  <span class="material-symbols-outlined text-[18px] text-light-on-surface-variant dark:text-dark-on-surface-variant" aria-hidden="true">shuffle</span>
+                  <span class="font-label text-label-lg text-light-on-surface dark:text-dark-on-surface" data-design-text-token="label-lg">Shuffle</span>
+                </div>
+                <button id="shuffle-toggle" type="button" role="switch" aria-checked="false" aria-label="Shuffle" class="relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent bg-light-surface-container-highest transition-colors duration-state-change ease-state-change focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary dark:bg-dark-surface-container-highest dark:focus-visible:outline-dark-primary">
+                  <span id="shuffle-thumb" class="pointer-events-none inline-block h-5 w-5 translate-x-0 rounded-full bg-light-surface-container-lowest border border-light-outline-variant transition-transform duration-state-change ease-state-change dark:bg-dark-on-surface dark:border-dark-outline-variant"></span>
+                </button>
+              </div>
+
+              <label class="flex flex-col gap-gutter-xs">
+                <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="label-sm">Repeat</span>
+                <select id="repeat-select" class="w-full rounded bg-light-surface-container-low border border-light-outline-variant px-3 py-2 text-body-md text-light-on-surface focus:border-light-primary focus:ring-1 focus:ring-light-primary dark:bg-dark-surface-container-lowest dark:border-dark-outline-variant dark:text-dark-on-surface dark:focus:border-dark-primary dark:focus:ring-dark-primary">
+                  <option value="off" selected>off</option>
+                  <option value="all">all</option>
+                  <option value="one">one</option>
+                </select>
+              </label>
+            </div>
+
+            <div class="flex flex-col gap-gutter-md pt-gutter-sm border-t border-light-outline-variant dark:border-dark-outline-variant">
+              <label data-component-id="input-field-text" data-component-type="input-field" data-component-variant="text" class="flex flex-col gap-gutter-xs">
+                <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="label-sm">Resolver 1 (Piped API) — used to read YouTube without an account</span>
+                <input id="resolver-1-input" type="url" value="https://pipedapi.kavin.rocks" class="w-full rounded bg-light-surface-container-low border border-light-outline-variant px-3 py-2 font-mono text-mono-sm text-light-on-surface focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:bg-light-surface-container-lowest transition-colors duration-state-change dark:bg-dark-surface-container-lowest dark:border-dark-outline-variant dark:text-dark-on-surface dark:focus:border-dark-primary dark:focus:ring-dark-primary">
+              </label>
+
+              <label data-component-id="input-field-text" data-component-type="input-field" data-component-variant="text" class="flex flex-col gap-gutter-xs">
+                <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="label-sm">Resolver 2 (fallback)</span>
+                <input id="resolver-2-input" type="url" value="https://pipedapi.leptons.xyz" class="w-full rounded bg-light-surface-container-low border border-light-outline-variant px-3 py-2 font-mono text-mono-sm text-light-on-surface focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:bg-light-surface-container-lowest transition-colors duration-state-change dark:bg-dark-surface-container-lowest dark:border-dark-outline-variant dark:text-dark-on-surface dark:focus:border-dark-primary dark:focus:ring-dark-primary">
+              </label>
+            </div>
+          </section>
+
+          <!-- 5. WiFi (optional) -->
+          <section data-component-id="card-elevated" data-component-type="card" data-component-variant="outlined" class="bg-light-surface-container-low border border-light-outline-variant rounded-lg p-gutter-lg flex flex-col gap-gutter-md dark:bg-dark-surface-container-low dark:border-dark-outline-variant">
+            <header class="flex items-center gap-gutter-sm border-b border-light-outline-variant pb-gutter-md dark:border-dark-outline-variant">
+              <span class="material-symbols-outlined text-[20px] text-light-on-surface dark:text-dark-on-surface" aria-hidden="true">wifi</span>
+              <h2 class="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface" data-design-text-token="headline-md">
+                WiFi (optional, saves re-typing on the device)
+              </h2>
+            </header>
+
+            <div class="flex flex-col gap-gutter-md">
+              <label data-component-id="input-field-text" data-component-type="input-field" data-component-variant="text" class="flex flex-col gap-gutter-xs">
+                <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="label-sm">Network name</span>
+                <input id="wifi-ssid-input" type="text" placeholder="SSID" autocomplete="off" class="w-full rounded bg-light-surface-container-low border border-light-outline-variant px-3 py-2 text-body-md text-light-on-surface placeholder:text-light-outline focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:bg-light-surface-container-lowest transition-colors duration-state-change dark:bg-dark-surface-container-lowest dark:border-dark-outline-variant dark:text-dark-on-surface dark:placeholder:text-dark-outline dark:focus:border-dark-primary dark:focus:ring-dark-primary">
+              </label>
+
+              <label data-component-id="input-field-text" data-component-type="input-field" data-component-variant="password" class="flex flex-col gap-gutter-xs">
+                <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="label-sm">Password</span>
+                <div class="relative flex items-center">
+                  <input id="wifi-pass-input" type="password" placeholder="WiFi password" autocomplete="off" class="w-full rounded bg-light-surface-container-low border border-light-outline-variant pl-3 pr-10 py-2 text-body-md text-light-on-surface placeholder:text-light-outline focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:bg-light-surface-container-lowest transition-colors duration-state-change dark:bg-dark-surface-container-lowest dark:border-dark-outline-variant dark:text-dark-on-surface dark:placeholder:text-dark-outline dark:focus:border-dark-primary dark:focus:ring-dark-primary">
+                  <button id="btn-toggle-wifi-pass" type="button" aria-label="Toggle password visibility" class="absolute right-2 p-1 rounded text-light-on-surface-variant hover:text-light-on-surface dark:text-dark-on-surface-variant dark:hover:text-dark-on-surface">
+                    <span id="wifi-pass-icon" class="material-symbols-outlined text-[18px]" aria-hidden="true">visibility</span>
+                  </button>
+                </div>
+              </label>
+
+              <p class="text-body-sm text-light-on-surface-variant text-balance dark:text-dark-on-surface-variant" data-design-text-token="body-sm">
+                Left empty, the device keeps whatever it already has.
+              </p>
+            </div>
+          </section>
+
+          <!-- 6. Sync & Reset Actions -->
+          <section data-component-id="card-action" data-component-type="card" data-component-variant="action" class="bg-light-surface-container-low border border-light-outline-variant rounded-lg p-gutter-lg flex flex-col gap-gutter-md dark:bg-dark-surface-container-low dark:border-dark-outline-variant">
+            <div class="flex flex-wrap items-center gap-gutter-sm">
+              <button id="btn-save-bottom" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="flex-1 inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-2.5 rounded bg-light-primary text-light-on-primary font-label text-label-lg hover:bg-light-primary-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary transition-colors duration-state-change ease-state-change dark:bg-dark-primary dark:text-dark-on-primary dark:hover:bg-dark-primary-container dark:hover:text-dark-on-primary-container dark:focus-visible:outline-dark-primary">
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">save</span>
+                <span data-design-text-token="label-lg">Save to device</span>
+              </button>
+
+              <button id="btn-start-over" data-component-id="button-destructive" data-component-type="button" data-component-variant="destructive" type="button" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-2.5 rounded bg-light-error-container text-light-on-error-container border border-light-error font-label text-label-lg hover:bg-light-error hover:text-light-on-error focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-error transition-colors duration-state-change ease-state-change dark:bg-dark-error-container dark:text-dark-on-error-container dark:border-dark-error dark:hover:bg-dark-error dark:hover:text-dark-on-error dark:focus-visible:outline-dark-error">
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">delete_sweep</span>
+                <span data-design-text-token="label-lg">Start over (empty list)</span>
+              </button>
+            </div>
+
+            <div id="confirm-reset-bar" hidden class="flex flex-wrap items-center justify-between gap-gutter-sm p-3 rounded bg-light-error-container border border-light-error dark:bg-dark-error-container dark:border-dark-error">
+              <span class="font-label text-label-sm text-light-on-error-container dark:text-dark-on-error-container" data-design-text-token="label-sm">
+                Clear all YouTube folders and radio stations?
+              </span>
+              <div class="flex items-center gap-gutter-sm">
+                <button id="btn-confirm-reset" type="button" class="px-3 py-1.5 rounded bg-light-error text-light-on-error font-label text-label-sm dark:bg-dark-error dark:text-dark-on-error">
+                  <span data-design-text-token="label-sm">Yes, empty list</span>
+                </button>
+                <button id="btn-cancel-reset" type="button" class="px-3 py-1.5 rounded bg-light-surface-container-lowest text-light-on-surface font-label text-label-sm dark:bg-dark-surface-container-low dark:text-dark-on-surface">
+                  <span data-design-text-token="label-sm">Cancel</span>
+                </button>
+              </div>
+            </div>
+
+            <p class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="body-sm">
+              The device picks changes up on its next sync (boot or <strong class="font-label text-light-on-surface dark:text-dark-on-surface">PAIR → OK</strong>). It keeps working offline with the last saved list.
+            </p>
+          </section>
+
+        </aside>
+      </div>
+    </main>
+
+    <!-- Toast Feedback -->
+    <div id="toast-banner" hidden role="status" aria-live="polite" class="fixed bottom-6 right-6 z-50 flex items-center gap-gutter-sm px-gutter-md py-3 rounded-lg bg-light-inverse-surface text-light-inverse-on-surface border border-light-outline dark:bg-dark-inverse-surface dark:text-dark-inverse-on-surface dark:border-dark-outline">
+      <span class="material-symbols-outlined text-[18px] text-light-secondary-container dark:text-dark-primary-container" aria-hidden="true">check_circle</span>
+      <span id="toast-message" class="font-label text-label-lg" data-design-text-token="label-lg">Saved to device</span>
+    </div>
+
+  </div>
+
+  <script>
+    (function () {
+      const state = {
+        pairingCode: '',
+        volume: 80,
+        shuffle: false,
+        repeat: 'off',
+        ytFolders: [
+          {
+            id: 'yt-1',
+            name: 'Acoustic & Ambient',
+            items: [
+              { id: 'yt-i1', label: 'Nordic Piano & Tape Loops', url: 'https://www.youtube.com/playlist?list=PL_atelier_nordic_01' },
+              { id: 'yt-i2', label: 'Warm Analog Modular Session', url: 'https://www.youtube.com/watch?v=jfKfPfyJRdk' }
+            ]
+          }
+        ],
+        radioFolders: [
+          {
+            id: 'rad-1',
+            name: 'Curated Streams',
+            items: [
+              { id: 'rad-i1', label: 'SomaFM — Groove Salad (128k MP3)', url: 'https://ice1.somafm.com/groovesalad-128-mp3' },
+              { id: 'rad-i2', label: 'FIP Radio — Paris Direct', url: 'https://icecast.radiofrance.fr/fip-midfi.mp3' }
+            ]
+          }
+        ]
+      };
+
+      const ytListEl = document.getElementById('yt-folders-list');
+      const radioListEl = document.getElementById('radio-folders-list');
+      const uploadFolderSelect = document.getElementById('upload-folder-select');
+      const pairingInput = document.getElementById('pairing-code-input');
+      const listAddressText = document.getElementById('list-address-text');
+      const volumeSlider = document.getElementById('volume-slider');
+      const volumeReadout = document.getElementById('volume-readout');
+      const shuffleToggle = document.getElementById('shuffle-toggle');
+      const shuffleThumb = document.getElementById('shuffle-thumb');
+      const toastBanner = document.getElementById('toast-banner');
+      const toastMessage = document.getElementById('toast-message');
+      let toastTimer = null;
+
+      function showToast(msg) {
+        toastMessage.textContent = msg;
+        toastBanner.hidden = false;
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          toastBanner.hidden = true;
+        }, 2600);
+      }
+
+      function updateListAddress() {
+        const clean = (pairingInput.value || '').trim().toUpperCase();
+        listAddressText.textContent = location.origin + '/?code=' + (clean || 'XXXXXXXX');
+      }
+
+      function refreshUploadFolderOptions() {
+        const allFolders = [
+          ...state.ytFolders.map(f => ({ id: f.id, label: 'Library / ' + f.name })),
+          ...state.radioFolders.map(f => ({ id: f.id, label: 'Stations / ' + f.name }))
+        ];
+        uploadFolderSelect.innerHTML = '';
+        if (allFolders.length === 0) {
+          const opt = document.createElement('option');
+          opt.value = '';
+          opt.textContent = 'Create a folder first';
+          uploadFolderSelect.appendChild(opt);
+          return;
+        }
+        allFolders.forEach(f => {
+          const opt = document.createElement('option');
+          opt.value = f.id;
+          opt.textContent = f.label;
+          uploadFolderSelect.appendChild(opt);
+        });
+      }
+
+      function escapeHtml(str) {
+        return String(str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      function renderFolderGroup(type, folders, containerEl) {
+        containerEl.innerHTML = '';
+        if (folders.length === 0) {
+          const empty = document.createElement('div');
+          empty.className = 'p-gutter-md rounded bg-light-surface-container-low border border-dashed border-light-outline-variant text-center text-body-sm text-light-on-surface-variant dark:bg-dark-surface-container-low dark:border-dark-outline-variant dark:text-dark-on-surface-variant';
+          empty.textContent = type === 'yt'
+            ? 'No YouTube folders yet. Click "+ folder" to create your first collection.'
+            : 'No radio folders yet. Click "+ folder" to add YouTube live / 24-7 links or direct MP3/AAC streams.';
+          containerEl.appendChild(empty);
+          return;
+        }
+
+        folders.forEach(folder => {
+          const card = document.createElement('div');
+          card.className = 'rounded bg-light-surface-container border border-light-outline-variant p-gutter-md flex flex-col gap-gutter-sm dark:bg-dark-surface-container dark:border-dark-outline-variant';
+
+          const header = document.createElement('div');
+          header.className = 'flex items-center justify-between gap-gutter-sm';
+
+          const titleWrap = document.createElement('div');
+          titleWrap.className = 'flex items-center gap-gutter-sm';
+          titleWrap.innerHTML = `
+            <span class="material-symbols-outlined text-[18px] text-light-primary dark:text-dark-primary" aria-hidden="true">folder</span>
+            <span class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">${escapeHtml(folder.name)}</span>
+            <span class="px-2 py-0.5 rounded-full bg-light-surface-container text-light-on-surface-variant font-mono text-mono-sm tabular-nums dark:bg-dark-surface-container-high dark:text-dark-on-surface-variant">${folder.items.length}</span>
+          `;
+
+          const delFolderBtn = document.createElement('button');
+          delFolderBtn.type = 'button';
+          delFolderBtn.className = 'inline-flex items-center justify-center w-8 h-8 rounded text-light-on-surface-variant hover:bg-light-error-container hover:text-light-on-error-container transition-colors duration-state-change dark:text-dark-on-surface-variant dark:hover:bg-dark-error-container dark:hover:text-dark-on-error-container';
+          delFolderBtn.setAttribute('aria-label', 'Delete folder ' + folder.name);
+          delFolderBtn.innerHTML = '<span class="material-symbols-outlined text-[18px]" aria-hidden="true">delete</span>';
+          delFolderBtn.addEventListener('click', () => {
+            if (type === 'yt') state.ytFolders = state.ytFolders.filter(f => f.id !== folder.id);
+            else state.radioFolders = state.radioFolders.filter(f => f.id !== folder.id);
+            renderAll();
+            showToast('Removed folder "' + folder.name + '"');
+          });
+
+          header.appendChild(titleWrap);
+          header.appendChild(delFolderBtn);
+          card.appendChild(header);
+
+          const list = document.createElement('ul');
+          list.className = 'flex flex-col gap-gutter-xs';
+          if (folder.items.length === 0) {
+            const li = document.createElement('li');
+            li.className = 'text-body-sm text-light-on-surface-variant py-1 dark:text-dark-on-surface-variant';
+            li.textContent = type === 'yt'
+              ? 'No links yet — paste a playlist, video, or channel URL below.'
+              : 'No stations yet — paste a YouTube live / 24-7 link or a direct MP3/AAC stream URL below.';
+            list.appendChild(li);
+          } else {
+            folder.items.forEach(item => {
+              const li = document.createElement('li');
+              li.className = 'flex items-center justify-between gap-gutter-sm px-3 py-2 rounded bg-light-surface-container-lowest border border-light-outline-variant dark:bg-dark-surface-container-lowest dark:border-dark-outline-variant';
+              li.innerHTML = `
+                <div class="min-w-0 flex-1 flex flex-col">
+                  <span class="font-label text-label-sm text-light-on-surface truncate dark:text-dark-on-surface">${escapeHtml(item.label)}</span>
+                  <span class="font-mono text-mono-sm text-light-on-surface-variant truncate dark:text-dark-on-surface-variant">${escapeHtml(item.url)}</span>
+                </div>
+              `;
+              const rmBtn = document.createElement('button');
+              rmBtn.type = 'button';
+              rmBtn.className = 'inline-flex items-center justify-center w-7 h-7 rounded text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-error shrink-0 dark:text-dark-on-surface-variant dark:hover:bg-dark-surface-container dark:hover:text-dark-error';
+              rmBtn.setAttribute('aria-label', 'Remove ' + item.label);
+              rmBtn.innerHTML = '<span class="material-symbols-outlined text-[16px]" aria-hidden="true">close</span>';
+              rmBtn.addEventListener('click', () => {
+                folder.items = folder.items.filter(i => i.id !== item.id);
+                renderAll();
+              });
+              li.appendChild(rmBtn);
+              list.appendChild(li);
+            });
+          }
+          card.appendChild(list);
+
+          const addForm = document.createElement('form');
+          addForm.className = 'flex flex-wrap items-center gap-gutter-sm pt-gutter-xs';
+          const urlInput = document.createElement('input');
+          urlInput.type = 'url';
+          urlInput.required = true;
+          urlInput.placeholder = type === 'yt'
+            ? 'Paste YouTube playlist, video, or channel URL...'
+            : 'Paste YouTube live / 24-7 link or direct MP3/AAC stream URL...';
+          urlInput.className = 'flex-1 min-w-[200px] rounded bg-light-surface-container-lowest border border-light-outline-variant px-3 py-1.5 font-mono text-mono-sm text-light-on-surface placeholder:text-light-outline focus:border-light-primary focus:ring-1 focus:ring-light-primary dark:bg-dark-surface-container-lowest dark:border-dark-outline-variant dark:text-dark-on-surface dark:placeholder:text-dark-outline dark:focus:border-dark-primary dark:focus:ring-dark-primary';
+
+          const addBtn = document.createElement('button');
+          addBtn.type = 'submit';
+          addBtn.className = 'px-3 py-1.5 rounded bg-light-surface-container text-light-on-surface border border-light-outline-variant font-label text-label-sm hover:bg-light-surface-container-high dark:bg-dark-surface-container dark:text-dark-on-surface dark:border-dark-outline-variant dark:hover:bg-dark-surface-container-high';
+          addBtn.textContent = type === 'yt' ? '+ Add link' : '+ Add stream';
+
+          addForm.appendChild(urlInput);
+          addForm.appendChild(addBtn);
+          addForm.addEventListener('submit', (e) => {
+            e.preventDefault();
+            const val = urlInput.value.trim();
+            if (!val) return;
+            folder.items.push({
+              id: 'item-' + Date.now(),
+              label: val.replace(/^https?:\/\/(www\.)?/, '').slice(0, 42),
+              url: val,
+              _kind: kindForUrl(val),
+              _enabled: true
+            });
+            urlInput.value = '';
+            renderAll();
+            showToast('Added to "' + folder.name + '"');
+          });
+
+          card.appendChild(addForm);
+          containerEl.appendChild(card);
+        });
+      }
+
+      function renderAll() {
+        renderFolderGroup('yt', state.ytFolders, ytListEl);
+        renderFolderGroup('radio', state.radioFolders, radioListEl);
+        refreshUploadFolderOptions();
+      }
+
+      // ---------- real persistence (Cloudflare Pages /api/<code>) ----------
+      const DEFAULTS = { auto: true, mac: '', name: '' };
+
+      function kindForUrl(u) {
+        if (/youtube\.com|youtu\.be/.test(u)) return 'youtube';
+        if (/\.m3u8?(\?|$)/i.test(u)) return 'm3u';
+        return 'stream';
+      }
+
+      function code() { return pairingInput.value.trim().toUpperCase(); }
+
+      function setShuffle(on) {
+        state.shuffle = on;
+        shuffleToggle.setAttribute('aria-checked', String(on));
+        shuffleToggle.classList.toggle('bg-light-primary', on);
+        shuffleToggle.classList.toggle('bg-dark-primary', on);
+        shuffleToggle.classList.toggle('bg-light-surface-container-highest', !on);
+        shuffleToggle.classList.toggle('bg-dark-surface-container-highest', !on);
+        shuffleThumb.classList.toggle('translate-x-0', !on);
+        shuffleThumb.classList.toggle('translate-x-5', on);
+      }
+
+      function applySettings() {
+        const s = state.settings || {};
+        volumeSlider.value = s.volume ?? 80;
+        state.volume = Number(volumeSlider.value);
+        volumeReadout.textContent = state.volume + '%';
+        setShuffle(!!s.shuffle);
+        document.getElementById('repeat-select').value = s.repeat ?? 'off';
+        document.getElementById('resolver-1-input').value = (s.resolvers || [])[0] ?? 'https://pipedapi.kavin.rocks';
+        document.getElementById('resolver-2-input').value = (s.resolvers || [])[1] ?? 'https://pipedapi.leptons.xyz';
+        document.getElementById('wifi-ssid-input').value = (state.wifi || {}).ssid ?? '';
+        document.getElementById('wifi-pass-input').value = (state.wifi || {}).pass ?? '';
+      }
+
+      function toCfg() {
+        return {
+          schema: 1,
+          configVersion: 1,
+          settings: {
+            volume: Number(volumeSlider.value),
+            shuffle: !!state.shuffle,
+            repeat: document.getElementById('repeat-select').value,
+            resolvers: [document.getElementById('resolver-1-input').value.trim(),
+                        document.getElementById('resolver-2-input').value.trim()].filter(Boolean),
+          },
+          wifi: {
+            ssid: document.getElementById('wifi-ssid-input').value,
+            pass: document.getElementById('wifi-pass-input').value,
+          },
+          bt: state.bt ?? DEFAULTS,
+          library: state.ytFolders.map(f => ({
+            name: f.name,
+            items: f.items.map(it => ({
+              name: it.label, kind: it._kind ?? kindForUrl(it.url),
+              url: it.url, enabled: it._enabled ?? true,
+            })),
+          })),
+          stations: state.radioFolders.map(f => ({
+            name: f.name,
+            items: f.items.map(it => ({
+              name: it.label, kind: it._kind ?? kindForUrl(it.url),
+              url: it.url, enabled: it._enabled ?? true,
+            })),
+          })),
+          cloud: state.cloud ?? { host: '', code: '', sync: false, rev: 0 },
+        };
+      }
+
+      function fromCfg(cfg) {
+        const mapSide = (folders) => (folders || []).map((f, fi) => ({
+          id: 'f-' + fi + '-' + Date.now(),
+          name: f.name || 'Folder',
+          items: (f.items || []).map((it, ii) => ({
+            id: 'it-' + fi + '-' + ii, label: it.name || it.url || 'Item', url: it.url || '',
+            _kind: it.kind, _enabled: it.enabled !== false,
+          })),
+        }));
+        state.settings = cfg.settings || {};
+        state.wifi = cfg.wifi || {};
+        state.bt = cfg.bt ?? DEFAULTS;
+        state.cloud = cfg.cloud ?? { host: '', code: '', sync: false, rev: 0 };
+        state.ytFolders = mapSide(cfg.library);
+        state.radioFolders = mapSide(cfg.stations);
+      }
+
+      async function loadFromCloud() {
+        try {
+          const r = await fetch('/api/' + code());
+          if (r.status === 404) {
+            fromCfg({ schema: 1, settings: {}, library: [], stations: [] });
+            applySettings();
+            renderAll();
+            showToast('No list yet for this code — starting fresh. Set it up and press Save.');
+            return;
+          }
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          const cfg = await r.json();
+          fromCfg(cfg);
+          applySettings();
+          renderAll();
+          showToast('Loaded. Revision ' + ((cfg.cloud || {}).rev ?? 0) + ' — edit anything and press Save.');
+        } catch (e) {
+          showToast('Load failed: ' + e.message);
+        }
+      }
+
+      async function saveToCloud() {
+        if (!code()) {
+          showToast('Enter the pairing code from your device PAIR screen');
+          pairingInput.focus();
+          return;
+        }
+        try {
+          const r = await fetch('/api/' + code(), {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(toCfg()),
+          });
+          const out = await r.json();
+          if (!r.ok) throw new Error((out.problems || [out.error || 'HTTP ' + r.status]).join('; '));
+          showToast('Saved (revision ' + out.rev + '). The device syncs at next boot or via PAIR > OK.');
+        } catch (e) {
+          showToast('Save failed: ' + e.message);
+        }
+      }
+
+      // theme toggle
+      const themeBtn = document.getElementById('btn-theme');
+      const themeIcon = document.getElementById('theme-icon');
+      function syncThemeIcon() {
+        const dark = document.documentElement.classList.contains('dark');
+        themeIcon.textContent = dark ? 'light_mode' : 'dark_mode';
+      }
+      themeBtn.addEventListener('click', () => {
+        const dark = document.documentElement.classList.toggle('dark');
+        try { localStorage.setItem('ytmusic-theme', dark ? 'dark' : 'light'); } catch (e) {}
+        syncThemeIcon();
+      });
+      syncThemeIcon();
+
+      pairingInput.addEventListener('input', updateListAddress);
+      document.getElementById('btn-load-code').addEventListener('click', () => {
+        const code = pairingInput.value.trim().toUpperCase();
+        if (!code) {
+          showToast('Enter the pairing code from your device PAIR screen');
+          pairingInput.focus();
+          return;
+        }
+        updateListAddress();
+        loadFromCloud();
+      });
+
+      document.getElementById('btn-copy-address').addEventListener('click', () => {
+        const text = listAddressText.textContent.trim();
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).catch(() => {});
+        }
+        showToast('Copied list address');
+      });
+
+      volumeSlider.addEventListener('input', () => {
+        state.volume = Number(volumeSlider.value);
+        volumeReadout.textContent = state.volume + '%';
+      });
+
+      shuffleToggle.addEventListener('click', () => {
+        setShuffle(!state.shuffle);
+      });
+
+      const formNewYt = document.getElementById('form-new-yt-folder');
+      const inputNewYt = document.getElementById('input-new-yt-folder');
+      document.getElementById('btn-add-yt-folder').addEventListener('click', () => { formNewYt.hidden = false; inputNewYt.focus(); });
+      document.getElementById('btn-cancel-yt-folder').addEventListener('click', () => { formNewYt.hidden = true; inputNewYt.value = ''; });
+      formNewYt.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const name = inputNewYt.value.trim();
+        if (!name) return;
+        state.ytFolders.push({ id: 'yt-' + Date.now(), name, items: [] });
+        inputNewYt.value = '';
+        formNewYt.hidden = true;
+        renderAll();
+        showToast('Created YouTube folder "' + name + '"');
+      });
+
+      const formNewRadio = document.getElementById('form-new-radio-folder');
+      const inputNewRadio = document.getElementById('input-new-radio-folder');
+      document.getElementById('btn-add-radio-folder').addEventListener('click', () => { formNewRadio.hidden = false; inputNewRadio.focus(); });
+      document.getElementById('btn-cancel-radio-folder').addEventListener('click', () => { formNewRadio.hidden = true; inputNewRadio.value = ''; });
+      formNewRadio.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const name = inputNewRadio.value.trim();
+        if (!name) return;
+        state.radioFolders.push({ id: 'rad-' + Date.now(), name, items: [] });
+        inputNewRadio.value = '';
+        formNewRadio.hidden = true;
+        renderAll();
+        showToast('Created radio folder "' + name + '"');
+      });
+
+      const fileInput = document.getElementById('upload-file-input');
+      const fileNameEl = document.getElementById('upload-file-name');
+      fileInput.addEventListener('change', () => {
+        const file = fileInput.files && fileInput.files[0];
+        fileNameEl.textContent = file ? file.name + ' (' + (file.size / (1024 * 1024)).toFixed(1) + ' MB)' : 'Choose File — No file chosen';
+      });
+      document.getElementById('btn-upload-add').addEventListener('click', async () => {
+        const file = fileInput.files && fileInput.files[0];
+        const targetId = uploadFolderSelect.value;
+        if (!file) { showToast('Choose an .mp3 or .m4a file first'); return; }
+        if (file.size > 25 * 1024 * 1024) { showToast('File exceeds 25 MB limit'); return; }
+        const folder = [...state.ytFolders, ...state.radioFolders].find(f => f.id === targetId);
+        if (!folder) { showToast('Create or select a target folder first'); return; }
+        if (!code()) { showToast('Enter the pairing code first'); return; }
+        try {
+          const r = await fetch(`/api/${code()}/file/${encodeURIComponent(file.name)}`, { method: 'PUT', body: file });
+          const out = await r.json();
+          if (!r.ok) throw new Error(out.error || 'upload failed');
+          folder.items.push({ id: 'up-' + Date.now(), label: file.name.replace(/\.[^.]+$/, ''),
+            url: location.origin + out.url, _kind: 'helper', _enabled: true });
+          fileInput.value = '';
+          fileNameEl.textContent = 'Choose File — No file chosen';
+          renderAll();
+          showToast('Uploaded & added to "' + folder.name + '" — press Save to finish');
+        } catch (e) {
+          showToast('Upload failed: ' + e.message);
+        }
+      });
+
+      const wifiPassInput = document.getElementById('wifi-pass-input');
+      const wifiPassIcon = document.getElementById('wifi-pass-icon');
+      document.getElementById('btn-toggle-wifi-pass').addEventListener('click', () => {
+        const isPass = wifiPassInput.type === 'password';
+        wifiPassInput.type = isPass ? 'text' : 'password';
+        wifiPassIcon.textContent = isPass ? 'visibility_off' : 'visibility';
+      });
+
+      function handleSave() {
+        saveToCloud();
+      }
+      document.getElementById('btn-save-top').addEventListener('click', handleSave);
+      document.getElementById('btn-save-bottom').addEventListener('click', handleSave);
+
+      const confirmResetBar = document.getElementById('confirm-reset-bar');
+      document.getElementById('btn-start-over').addEventListener('click', () => { confirmResetBar.hidden = false; });
+      document.getElementById('btn-cancel-reset').addEventListener('click', () => { confirmResetBar.hidden = true; });
+      document.getElementById('btn-confirm-reset').addEventListener('click', () => {
+        state.ytFolders = [];
+        state.radioFolders = [];
+        confirmResetBar.hidden = true;
+        renderAll();
+        showToast('List cleared — ready for fresh folders');
+      });
+
+      // start empty — lists live on the device/cloud, loaded via the pairing code
+      state.settings = {}; state.wifi = {}; state.bt = DEFAULTS;
+      state.ytFolders = []; state.radioFolders = [];
+      applySettings();
+      renderAll();
+      updateListAddress();
+
+      // deep link: /?code=AB12CD loads that device's list
+      const params = new URLSearchParams(location.search);
+      if (params.get('code')) {
+        pairingInput.value = params.get('code').toUpperCase();
+        updateListAddress();
+        loadFromCloud();
+      }
+
+      // small hook for the automated page tests
+      window.YTMUSIC = { load: loadFromCloud, save: saveToCloud, collect: toCfg,
+        setCode: (c) => { pairingInput.value = c; updateListAddress(); },
+        state, kindForUrl, setShuffle, themeToggle: () => themeBtn.click() };
+    })();
+  </script>
+
+
+</body></html>
