@@ -10,7 +10,19 @@
 #include <Arduino.h>
 #include <string.h>
 #include "BluetoothA2DPSource.h"
-#include "esp_bt_gap_api.h"
+// BT GAP header: ESP-IDF renamed esp_bt_gap_api.h -> esp_gap_bt_api.h in IDF 5
+// (Arduino ESP32 core 3.x). Accept either so both cores compile.
+#if defined(__has_include)
+#  if __has_include(<esp_gap_bt_api.h>)
+#    include <esp_gap_bt_api.h>
+#  elif __has_include(<esp_bt_gap_api.h>)
+#    include <esp_bt_gap_api.h>
+#  else
+#    error "No BT GAP header found (esp_gap_bt_api.h / esp_bt_gap_api.h) - install the ESP32 board package"
+#  endif
+#else
+#  include "esp_bt_gap_api.h"
+#endif
 #include "config.h"
 #include "catalog.h"  // BtDevice
 
