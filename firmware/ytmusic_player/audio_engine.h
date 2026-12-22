@@ -20,6 +20,8 @@
 #include "AudioOutput.h"
 #include "config.h"
 #include "mp4_demux.h"
+#include "hls.h"
+#include "ts_demux.h"
 
 namespace yt {
 
@@ -253,8 +255,203 @@ class ReplaySource : public AudioFileSource {
   uint32_t headLen_ = 0, headPos_ = 0;
 };
 
+// ---- live (HLS) feed -----------------------------------------------------------------------
+// Downloads a live media playlist window and turns its segments into one ADTS byte stream:
+//   CMAF (.cmfa + EXT-X-MAP init): bytes are fed to Mp4Demux as one continuous fMP4 stream
+//   TS  (.ts): TsDemux extracts ADTS frames from each segment
+// read() blocks briefly on segment downloads (same as the HTTP sources) and returns 0 only
+// when the stream really ended (ENDLIST) or failed.
+class LiveFeed : public AudioFileSource {
+ public:
+  struct SegSource : Mp4Demux::Source {
+    LiveFeed* f = nullptr;
+    explicit SegSource(LiveFeed* owner) : f(owner) {}
+    int read(uint8_t* buf, int max) override { return f->streamRead(buf, max); }
+  };
+
+  ~LiveFeed() { cleanup(); }
+
+  bool begin(const char* hlsUrl) {
+    cleanup();
+    snprintf(url_, sizeof(url_), "%s", hlsUrl);
+    bufSize_ = psramFound() ? 262144 : 49152;
+    segBuf_ = (uint8_t*)malloc(bufSize_);
+    if (!segBuf_) return false;
+
+    // first fetch: master or media playlist?
+    char variant[384];
+    long n = HttpFetcher::get(url_, (char*)segBuf_, bufSize_, 15000);
+    if (n <= 0) return false;
+    if (hlsLooksLikeMaster((const char*)segBuf_, (size_t)n)) {
+      if (!HlsMaster::pickVariant((const char*)segBuf_, (size_t)n, url_, variant, sizeof(variant)))
+        return false;
+      n = HttpFetcher::get(variant, (char*)segBuf_, bufSize_, 15000);
+      if (n <= 0) return false;
+      snprintf(playlistUrl_, sizeof(playlistUrl_), "%s", variant);
+    } else {
+      snprintf(playlistUrl_, sizeof(playlistUrl_), "%s", url_);
+    }
+    if (!HlsMedia::parse((const char*)segBuf_, (size_t)n, playlistUrl_, media_)) return false;
+
+    isCmaf_ = media_.initUrl[0] != 0;
+    // join near the live edge (radio semantics: play what is on now)
+    nextSeq_ = media_.mediaSequence + (media_.count > 1 ? media_.count - 1 : 0);
+    if (media_.endList) nextSeq_ = media_.mediaSequence;  // finite list: play from the start
+
+    if (isCmaf_) {
+      src_.f = this;
+      initSent_ = false;
+      streamLen_ = streamPos_ = 0;
+      if (!demux_.begin(&src_)) return false;
+    } else {
+      adts_ = (uint8_t*)malloc(bufSize_);
+      if (!adts_) return false;
+      adtsLen_ = adtsPos_ = 0;
+    }
+    open_ = true;
+    return true;
+  }
+
+  uint32_t read(void* data, uint32_t len) override {
+    uint8_t* out = (uint8_t*)data;
+    uint32_t done = 0;
+    while (done < len) {
+      if (framePos_ >= frameLen_) {
+        if (!refillFrame()) break;
+      }
+      uint32_t chunk = frameLen_ - framePos_;
+      if (chunk > len - done) chunk = len - done;
+      memcpy(out + done, frame_ + framePos_, chunk);
+      done += chunk;
+      framePos_ += chunk;
+    }
+    return done;
+  }
+
+  bool open(const char*) override { return true; }
+  bool isOpen() override { return open_; }
+
+ private:
+  // produce the next ADTS frame into frame_; false when the live stream is done
+  bool refillFrame() {
+    if (finished_ || failed_) return false;
+    if (isCmaf_) {
+      int n = demux_.nextFrame(frame_, sizeof(frame_));
+      if (n > 0) {
+        frameLen_ = (uint32_t)n;
+        framePos_ = 0;
+        return true;
+      }
+      return false;  // 0 = needs more input that could not be fetched (done/failed)
+    }
+    if (adtsPos_ >= adtsLen_) {
+      if (!fetchSegmentBytes()) return false;
+      adtsLen_ = TsDemux::extractAdts(segBuf_, segLen_, adts_, bufSize_);
+      adtsPos_ = 0;
+      if (adtsLen_ == 0) return false;
+    }
+    // serve the ADTS stream in chunks; frames are split at fetch boundaries only
+    uint32_t chunk = (uint32_t)(adtsLen_ - adtsPos_);
+    if (chunk > sizeof(frame_)) chunk = sizeof(frame_);
+    memcpy(frame_, adts_ + adtsPos_, chunk);
+    adtsPos_ += chunk;
+    frameLen_ = chunk;
+    framePos_ = 0;
+    return true;
+  }
+
+  // CMAF byte stream source: init segment first, then media segments in sequence
+  int streamRead(uint8_t* buf, int max) {
+    if (streamPos_ >= streamLen_) {
+      if (!initSent_) {
+        long n = HttpFetcher::get(media_.initUrl, (char*)segBuf_, bufSize_, 15000);
+        if (n <= 0) {
+          failed_ = true;
+          return 0;
+        }
+        initSent_ = true;
+        streamLen_ = (size_t)n;
+        streamPos_ = 0;
+      } else if (!fetchSegmentBytes()) {
+        return 0;
+      }
+    }
+    size_t chunk = streamLen_ - streamPos_;
+    if (chunk > (size_t)max) chunk = (size_t)max;
+    memcpy(buf, segBuf_ + streamPos_, chunk);
+    streamPos_ += chunk;
+    return (int)chunk;
+  }
+
+  // download segment nextSeq_ into segBuf_ (used raw for CMAF, extracted for TS)
+  bool fetchSegmentBytes() {
+    for (int attempt = 0; attempt < 4; attempt++) {
+      long seqIdx = nextSeq_ - media_.mediaSequence;
+      if (seqIdx >= 0 && seqIdx < media_.count) {
+        segLen_ = 0;
+        long n = HttpFetcher::get(media_.seg[seqIdx].url, (char*)segBuf_, bufSize_, 15000);
+        if (n > 0) {
+          segLen_ = (size_t)n;
+          streamLen_ = segLen_;
+          streamPos_ = 0;
+          nextSeq_++;
+          return true;
+        }
+      }
+      // window missed us or download failed: refresh the playlist (throttled)
+      if (media_.endList && nextSeq_ >= media_.mediaSequence + media_.count) {
+        finished_ = true;
+        return false;
+      }
+      if (attempt >= 2) delay(250);
+      HlsMedia fresh;
+      long n = HttpFetcher::get(playlistUrl_, (char*)segBuf_, bufSize_, 15000);
+      if (n > 0 && HlsMedia::parse((const char*)segBuf_, (size_t)n, playlistUrl_, fresh)) {
+        bool wasEnd = media_.endList;
+        media_ = fresh;
+        if (!wasEnd && media_.endList && nextSeq_ < media_.mediaSequence) nextSeq_ = media_.mediaSequence;
+      }
+    }
+    failed_ = true;
+    return false;
+  }
+
+  void cleanup() {
+    if (adts_) {
+      free(adts_);
+      adts_ = nullptr;
+    }
+    if (segBuf_) {
+      free(segBuf_);
+      segBuf_ = nullptr;
+    }
+    failed_ = finished_ = false;
+    frameLen_ = framePos_ = 0;
+    open_ = false;
+  }
+
+  char url_[384] = {0};
+  char playlistUrl_[384] = {0};
+  HlsMedia media_;
+  long nextSeq_ = 0;
+  bool isCmaf_ = false;
+  bool initSent_ = false;
+  bool finished_ = false;
+  bool failed_ = false;
+  bool open_ = false;
+  size_t bufSize_ = 0;
+  uint8_t* segBuf_ = nullptr;
+  size_t segLen_ = 0, streamPos_ = 0, streamLen_ = 0;
+  uint8_t* adts_ = nullptr;
+  size_t adtsPos_ = 0, adtsLen_ = 0;
+  uint8_t frame_[2048];
+  uint32_t frameLen_ = 0, framePos_ = 0;
+  Mp4Demux demux_;
+  SegSource src_{this};
+};
+
 // ---- the engine ---------------------------------------------------------------------------
-enum AudioKind : uint8_t { AUD_NONE = 0, AUD_MP3, AUD_AAC, AUD_M4A };
+enum AudioKind : uint8_t { AUD_NONE = 0, AUD_MP3, AUD_AAC, AUD_M4A, AUD_LIVE };
 
 class AudioEngine {
  public:
@@ -306,6 +503,11 @@ class AudioEngine {
       closeAll();
       return false;
     }
+    if (headLen >= 7 && memcmp(head, "#EXTM3U", 7) == 0) {
+      // an HLS playlist URL (radio that speaks m3u8): play it as a live stream
+      closeAll();
+      return playLive(url, volumePct);
+    }
     kind_ = sniff(head, headLen);
 
     ReplaySource* replay = new ReplaySource(raw_, head, headLen);
@@ -325,6 +527,33 @@ class AudioEngine {
       closeAll();
       return false;
     }
+    playing_ = true;
+    return true;
+  }
+
+  // Starts a live HLS stream (YouTube "stations": 24/7 radio-style livestreams).
+  bool playLive(const char* hlsUrl, int volumePct) {
+    stop();
+    out_.setGainQ12(gainQ12(volumePct));
+    out_.SetRate(44100);
+    out_.SetChannels(2);
+    out_.resetStats();
+    lastPcmMs_ = millis();
+    stalled_ = false;
+    ended_ = false;
+    icyTitle_[0] = 0;
+
+    live_ = new LiveFeed();
+    if (!live_->begin(hlsUrl)) {
+      closeAll();
+      return false;
+    }
+    gen_ = (AudioGenerator*)new AudioGeneratorAAC();
+    if (!gen_->begin(live_, &out_)) {
+      closeAll();
+      return false;
+    }
+    kind_ = AUD_LIVE;
     playing_ = true;
     return true;
   }
@@ -404,6 +633,7 @@ class AudioEngine {
   AudioFileSourceICYStream* raw_ = nullptr;
   ReplaySource* replay_ = nullptr;
   Mp4AdtsSource* m4a_ = nullptr;
+  LiveFeed* live_ = nullptr;
   AudioFileSourceBuffer* buffered_ = nullptr;
   AudioGenerator* gen_ = nullptr;
   AudioKind kind_ = AUD_NONE;
@@ -432,6 +662,10 @@ class AudioEngine {
     if (m4a_) {
       delete m4a_;
       m4a_ = nullptr;
+    }
+    if (live_) {
+      delete live_;
+      live_ = nullptr;
     }
     if (replay_) {
       delete replay_;

@@ -3,6 +3,7 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 namespace yt {
@@ -71,6 +72,42 @@ inline bool urlParse(const char* url, UrlParts& out) {
 }
 
 inline int urlDefaultPort(const UrlParts& p) { return p.port ? p.port : (p.https() ? 443 : 80); }
+
+// Resolve a possibly-relative URL against a base (HLS playlists use relative segment paths).
+inline void urlResolve(const char* base, const char* rel, char* out, size_t max) {
+  out[0] = 0;
+  if (!rel || !rel[0]) return;
+  if (strncmp(rel, "http://", 7) == 0 || strncmp(rel, "https://", 8) == 0) {
+    strCopyN(out, max, rel, strlen(rel));
+    return;
+  }
+  UrlParts bp;
+  if (!urlParse(base, bp)) {
+    strCopyN(out, max, rel, strlen(rel));
+    return;
+  }
+  if (rel[0] == '/' && rel[1] == '/') {  // scheme-relative
+    snprintf(out, max, "%s:%s", bp.https() ? "https" : "http", rel);
+    return;
+  }
+  if (rel[0] == '/') {  // host-relative
+    if (bp.port && bp.port != urlDefaultPort(bp))
+      snprintf(out, max, "%s://%s:%u%s", bp.https() ? "https" : "http", bp.host, bp.port, rel);
+    else
+      snprintf(out, max, "%s://%s%s", bp.https() ? "https" : "http", bp.host, rel);
+    return;
+  }
+  // path-relative: base directory + rel
+  const char* slash = strrchr(bp.path, '/');
+  size_t dirLen = slash ? (size_t)(slash - bp.path) + 1 : 0;
+  while (rel[0] == '.' && rel[1] == '/') rel += 2;
+  if (bp.port && bp.port != urlDefaultPort(bp))
+    snprintf(out, max, "%s://%s:%u%.*s%s", bp.https() ? "https" : "http", bp.host, bp.port,
+             (int)dirLen, bp.path, rel);
+  else
+    snprintf(out, max, "%s://%s%.*s%s", bp.https() ? "https" : "http", bp.host, (int)dirLen,
+             bp.path, rel);
+}
 
 // Case-insensitive prefix match.
 inline bool startsWithNoCase(const char* s, const char* prefix) {

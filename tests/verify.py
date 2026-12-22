@@ -60,9 +60,16 @@ def main() -> int:
 
     node = shutil.which("node")
     if node:
-        ok &= step("cloudflare function tests", [node, "--test", "cloudflare/test_functions.mjs"])
+        # the site page tests drive index.html in jsdom; install it on demand
+        if subprocess.run([node, "-e", "require('./cloudflare/node_modules/jsdom')"],
+                          capture_output=True).returncode != 0:
+            print("\n=== cloudflare site tests ===\n(jsdom missing; installing from npm)")
+            subprocess.run(["npm", "install", "--no-save", "--no-package-lock", "--silent", "jsdom"],
+                           cwd="cloudflare", capture_output=True)
+        ok &= step("cloudflare function tests",
+                   [node, "--test", "cloudflare/test_functions.mjs", "cloudflare/test_site.mjs"])
     else:
-        print("\n=== cloudflare function tests ===\n(node not found; skipped)")
+        print("\n=== cloudflare tests ===\n(node not found; skipped)")
 
     if not have_pytest():
         print("\n=== helper tests ===\n(pytest missing; installing from pypi)")

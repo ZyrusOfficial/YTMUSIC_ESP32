@@ -133,6 +133,8 @@ class UiModel {
   void setShuffle(bool s) { shuffle_ = s; }
   void setRepeat(uint8_t r) { repeat_ = r; }
   void setResolverIdx(int i) { resolverIdx_ = i; }
+  void setLive(bool on) { live_ = on; }
+  bool live() const { return live_; }
 
   void showSplash(const char* line) {
     screen_ = SCR_SPLASH;
@@ -381,6 +383,7 @@ class UiModel {
 
   bool resolving_;
   char resolveName_[48];
+  bool live_ = false;
 
   char msg1_[kMsgCols + 1], msg2_[kMsgCols + 1];
   uint32_t msgUntil_;
@@ -743,6 +746,8 @@ class UiModel {
       snprintf(line, sizeof(line), "%.16s %d:%02d/%d:%02d", nowSource_,
                (int)(elapsedMs_ / 60000), (int)((elapsedMs_ / 1000) % 60),
                (int)(durationMs_ / 60000), (int)((durationMs_ / 1000) % 60));
+    } else if (live_) {
+      snprintf(line, sizeof(line), "%.12s LIVE", nowSource_);
     } else {
       snprintf(line, sizeof(line), "%.12s %s", nowSource_, playing_ ? (paused_ ? "PAUSED" : "LIVE") : "STOPPED");
     }

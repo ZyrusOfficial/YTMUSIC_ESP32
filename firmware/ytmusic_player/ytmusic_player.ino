@@ -110,6 +110,7 @@ static const char* itemName(const PlayCtx& c) {
 }
 
 static void publishPlayback() {
+  ui.setLive(engine.kind() == AUD_LIVE);
   if (playCtx.isTrackList && playCtx.track >= 0 && playCtx.track < trackCount) {
     ui.onPlayback(engine.playing() || paused, paused, tracks[playCtx.track].title, itemName(playCtx),
                   0, (uint32_t)tracks[playCtx.track].durationSec * 1000, engine.icyTitle());
@@ -143,9 +144,17 @@ static bool resolveAndPlayVideo(const char* videoId, const char* title) {
     if (n <= 0) continue;
     AudioPick pick;
     if (!pipedParseStream(json, (size_t)n, pick)) {
-      if (pipedIsLiveOnly(json, (size_t)n)) {
-        ui.flash("Live stream", "use a radio station", millis());
-        return false;
+      char hls[384];
+      if (pipedParseLive(json, (size_t)n, hls, sizeof(hls))) {
+        // YouTube "station": a 24/7 livestream — play its HLS manifest like radio
+        paused = false;
+        if (!engine.playLive(hls, catalog.volume)) {
+          ui.flash("Live stream", "cannot open HLS", millis());
+          return false;
+        }
+        publishPlayback();
+        if (title && title[0]) ui.onPlayback(true, false, title, itemName(playCtx), 0, 0, "");
+        return true;
       }
       continue;
     }

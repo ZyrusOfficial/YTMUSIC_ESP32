@@ -16,6 +16,7 @@ void (*SimBtHooks::stateCb)(esp_a2d_connection_state_t, esp_bd_addr_t) = nullptr
 
 #include <string>
 #include "ocr.h"
+#include "tsbuild.h"
 using yt::testkit::ocrLineRaw;
 
 static int g_fail = 0;
@@ -444,6 +445,111 @@ static void scenario_cloud_pair() {
   trace("after pair");
 }
 
+static void scenario_live_station() {
+  printf("[SIM] scenario: YouTube live station (HLS) plays like radio\n");
+
+  // ---- stage the HLS world: Piped says "livestream" with a master manifest ----
+  const char* liveJson =
+      "{\"title\":\"Deep Focus\",\"livestream\":true,"
+      "\"hlsUrl\":\"https://hls.test/master.m3u8\",\"audioStreams\":[]}";
+  writeFileStr(sanitizePath("/streams/LIVE1234567"), liveJson);
+
+  const char* master =
+      "#EXTM3U\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=128000,CODECS=\"mp4a.40.2\"\n"
+      "audio/index.m3u8\n";
+  writeFileStr(sanitizePath("/master.m3u8"), master);
+
+  const char* media =
+      "#EXTM3U\n"
+      "#EXT-X-TARGETDURATION:4\n"
+      "#EXT-X-MEDIA-SEQUENCE:7\n"
+      "#EXTINF:4.0,\n"
+      "seg1.ts\n"
+      "#EXTINF:4.0,\n"
+      "seg2.ts\n"
+      "#EXTINF:4.0,\n"
+      "seg3.ts\n"
+      "#EXT-X-ENDLIST\n";
+  writeFileStr(sanitizePath("/audio/index.m3u8"), media);
+
+  // three TS segments with 1200 ADTS frames each (~29 KB) so the station plays
+  // for a couple of simulated seconds like a real 24/7 stream
+  static uint8_t frames[1200 * 24];
+  for (int i = 0; i < 1200; i++) {
+    uint8_t* f = frames + i * 24;
+    for (int j = 0; j < 24; j++) f[j] = (uint8_t)(0x40 + j);
+    f[0] = 0xFF; f[1] = 0xF1; f[2] = 0x50; f[3] = 0x80;
+    f[4] = 3; f[5] = 0x1F; f[6] = 0xFC;
+  }
+  static uint8_t tsBuf[32768];
+  for (int seg = 1; seg <= 3; seg++) {
+    size_t n = yt::testkit::buildTsSegment(frames, sizeof(frames), tsBuf, sizeof(tsBuf));
+    CHECK(n > 25000);
+    char path[64];
+    snprintf(path, sizeof(path), "/audio/seg%d.ts", seg);
+    writeFileStr(sanitizePath(path), std::string((char*)tsBuf, n));
+  }
+
+  // the web page now lists the live stream as a station -> sync it onto the device
+  const char* cloudCfg3 =
+      "{\"schema\":1,"
+      "\"settings\":{\"volume\":80,\"shuffle\":false,\"repeat\":\"off\","
+      "\"resolvers\":[\"https://pipedapi.kavin.rocks\",\"https://pipedapi.leptons.xyz\"]},"
+      "\"wifi\":{\"ssid\":\"\",\"pass\":\"\"},"
+      "\"bt\":{\"auto\":true,\"mac\":\"\",\"name\":\"\"},"
+      "\"library\":[{\"name\":\"My Mix\",\"items\":["
+      "{\"name\":\"Mix list\",\"kind\":\"youtube\",\"url\":\"https://youtube.com/playlist?list=PLdemo\","
+      "\"enabled\":true}]}],"
+      "\"stations\":[{\"name\":\"Radio\",\"items\":["
+      "{\"name\":\"Groove Salad\",\"kind\":\"stream\",\"url\":\"https://ice.example/groove.mp3\","
+      "\"enabled\":true},"
+      "{\"name\":\"Deep Focus\",\"kind\":\"youtube\",\"url\":\"https://youtube.com/watch?v=LIVE1234567\","
+      "\"enabled\":true}]}],"
+      "\"cloud\":{\"host\":\"\",\"code\":\"\",\"sync\":false,\"rev\":7}}";
+  // after the new-code flow the device pairs under its own generated code
+  writeFileStr(sanitizePath("/api/" + std::string(catalog.cloudCode)), cloudCfg3);
+
+  ui.goMenu();
+  menuTo(6);  // PAIR
+  tap(BTN_CONFIRM);
+  tap(BTN_CONFIRM);  // sync now
+  runMs(300);
+  CHECK(catalog.cloudRev == 7);
+  CHECK(catalog.stations[0].count == 2);
+
+  // STATIONS -> Radio -> Deep Focus
+  ui.goMenu();
+  menuTo(1);  // STATIONS
+  tap(BTN_CONFIRM);  // folder list
+  tap(BTN_CONFIRM);  // open "Radio"
+  CHECK(ui.listKind() == LK_STA_ITEMS);
+  tap(BTN_DOWN);  // cursor -> Deep Focus
+  CHECK_STR(ocrInvert(1).c_str(), "Deep Focus");
+  tap(BTN_CONFIRM);  // play the live stream
+  trace("live station");
+  dumpScreen("live now");
+  CHECK(ui.screen() == SCR_NOW);
+  CHECK(ui.live());
+  CHECK(engine.kind() == AUD_LIVE);
+  CHECK_STR(ocr(0).c_str(), "Deep Focus");
+
+  // HLS was resolved and segments are flowing -> audible frames on the speaker
+  size_t framesBefore = sim().bt.nonZeroFrames;
+  CHECK(sim().net.hits.count("/streams/LIVE1234567") == 1);
+  CHECK(sim().net.hits.count("/master.m3u8") == 1);
+  CHECK(sim().net.hits.count("/audio/index.m3u8") == 1);
+  CHECK(sim().net.hits.count("/audio/seg1.ts") == 1);
+  runMs(300);
+  CHECK(sim().bt.nonZeroFrames > framesBefore);
+  CHECK(ui.live());
+  CHECK_STR(ocr(0).c_str(), "Deep Focus");  // still the live station, no wrap yet
+  runMs(600);
+  CHECK(sim().net.hits.count("/audio/seg2.ts") == 1);
+  holdBtn(BTN_BACK);
+  trace("after live station");
+}
+
 static void scenario_selftest() {
   printf("[SIM] scenario: self-test screen\n");
   // menu row 5 = SELFTEST (opens + runs itself)
@@ -488,6 +594,7 @@ int main(int argc, char** argv) {
   scenario_library_play_m4a();
   scenario_wifi_flow();
   scenario_cloud_pair();
+  scenario_live_station();
   scenario_selftest();
   scenario_resolve_failure();
 
