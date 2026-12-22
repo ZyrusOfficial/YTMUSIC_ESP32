@@ -1,0 +1,19 @@
+# Cloudflare Pages project for YTMUSIC_ESP32 pairing (see README.md in this folder).
+# Deploy from this directory:  npx wrangler pages deploy site
+name = "ytmusic-esp32"
+pages_build_output_dir = "site"
+
+# Bindings are created in the Cloudflare dashboard (or with wrangler), then attached to the
+# Pages project under Settings -> Bindings. The names must match exactly:
+#
+#   CONFIG_KV   KV namespace    (required — stores each device's config under "cfg:<CODE>")
+#   AUDIO_R2    R2 bucket       (optional — uploaded audio files, served at /audio/<CODE>/<name>)
+
+# After creating the namespaces (dashboard or CLI), fill the ids in here for CLI deploys:
+# [[kv_namespaces]]
+# binding = "CONFIG_KV"
+# id = "<your-kv-namespace-id>"
+#
+# [[r2_buckets]]
+# binding = "AUDIO_R2"
+# bucket_name = "ytmusic-audio"

@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>YTMUSIC ESP32 — my music</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0 auto; max-width: 860px; padding: 16px; font: 15px/1.5 system-ui, sans-serif;
+         background: #14161a; color: #e8e8ea; }
+  h1 { font-size: 20px; margin: 4px 0 2px; }
+  h2 { font-size: 16px; margin: 26px 0 8px; color: #9ecbff; }
+  .sub { color: #9aa0aa; font-size: 13px; margin-bottom: 14px; }
+  .card { background: #1d2026; border: 1px solid #2a2e36; border-radius: 10px; padding: 14px; margin: 10px 0; }
+  label { display: block; font-size: 12px; color: #9aa0aa; margin: 8px 0 2px; }
+  input[type=text], input[type=url], input[type=password], input[type=number], select {
+    width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid #343a44;
+    background: #12141a; color: inherit; font-size: 14px; }
+  input[type=range] { width: 100%; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .row > * { flex: 1; min-width: 120px; }
+  button { padding: 9px 14px; border-radius: 8px; border: 1px solid #3a5876; background: #24405e;
+           color: #dceaff; font-size: 14px; cursor: pointer; }
+  button.alt { background: #262a32; border-color: #3a3f4a; color: #cdd2da; }
+  button.danger { background: #4a2226; border-color: #6d3238; color: #ffd9dc; }
+  button:hover { filter: brightness(1.15); }
+  .item { border: 1px solid #2c313a; border-radius: 8px; padding: 10px; margin: 8px 0; background: #181b21; }
+  .item .row { margin-top: 4px; }
+  .folder { border-left: 3px solid #3a5876; padding-left: 10px; margin: 14px 0; }
+  .status { padding: 10px 12px; border-radius: 8px; margin: 10px 0; display: none; white-space: pre-wrap; }
+  .status.ok { display: block; background: #16351f; color: #b9f0c6; }
+  .status.err { display: block; background: #3d1c20; color: #ffc9cd; }
+  .check { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; min-width: 0; }
+  .check input { width: auto; }
+  .small { font-size: 12px; color: #9aa0aa; }
+  code { background: #242830; padding: 1px 6px; border-radius: 5px; }
+</style>
+</head>
+<body>
+<h1>&#127925; YTMUSIC ESP32 — my music</h1>
+<div class="sub">Type the code from your device's <b>PAIR</b> screen. Everything you put here is what the
+device plays &mdash; YouTube collections and radio links stream online; uploaded files are yours.</div>
+
+<div class="card">
+  <div class="row">
+    <div>
+      <label>Device pairing code (shown on the PAIR screen)</label>
+      <input type="text" id="code" placeholder="e.g. AB12CD" maxlength="12" autocomplete="off">
+    </div>
+    <div style="flex:0 0 auto">
+      <label>&nbsp;</label>
+      <button onclick="load()">Load</button>
+    </div>
+    <div style="flex:0 0 auto">
+      <label>&nbsp;</label>
+      <button class="alt" onclick="save()">Save to device</button>
+    </div>
+  </div>
+  <div class="small" style="margin-top:6px">Your list address: <code id="myurl"></code></div>
+  <div class="status" id="status"></div>
+</div>
+
+<h2>Settings</h2>
+<div class="card">
+  <div class="row">
+    <div><label>Volume <span id="volval">80</span>%</label>
+      <input type="range" id="volume" min="0" max="100" value="80" oninput="volval.textContent=this.value"></div>
+    <div class="check" style="flex:0 0 auto"><input type="checkbox" id="shuffle"><label for="shuffle" style="margin:0">Shuffle</label></div>
+    <div><label>Repeat</label>
+      <select id="repeat"><option value="off">off</option><option value="all">all</option><option value="one">one</option></select></div>
+  </div>
+  <label>Resolver 1 (Piped API) &mdash; used to read YouTube without an account</label>
+  <input type="url" id="res0" value="https://pipedapi.kavin.rocks">
+  <label>Resolver 2 (fallback)</label>
+  <input type="url" id="res1" value="https://pipedapi.leptons.xyz">
+</div>
+
+<h2>Library &mdash; YouTube collections</h2>
+<div class="sub">Paste playlist / video / channel links. No YouTube account needed.</div>
+<div id="library"></div>
+<button class="alt" onclick="addFolder('library')">+ folder</button>
+
+<h2>Stations &mdash; internet radio</h2>
+<div class="sub">Direct MP3/AAC stream URLs (from the station's website, "listen" links).</div>
+<div id="stations"></div>
+<button class="alt" onclick="addFolder('stations')">+ folder</button>
+
+<h2>Upload your own audio (optional)</h2>
+<div class="card">
+  <div class="small">Uploads an m4a/mp3 to storage and adds it to the folder you pick. Small files only
+  (25 MB). Use <code>.mp3</code> or faststart <code>.m4a</code> for best results.</div>
+  <div class="row">
+    <div><label>File</label><input type="file" id="upfile" accept=".mp3,.m4a,.aac,.ogg,.flac"></div>
+    <div><label>Add to folder</label><select id="upfolder"></select></div>
+    <div style="flex:0 0 auto"><label>&nbsp;</label><button onclick="upload()">Upload &amp; add</button></div>
+  </div>
+</div>
+
+<h2>WiFi (optional, saves re-typing on the device)</h2>
+<div class="card">
+  <div class="row">
+    <div><label>Network name</label><input type="text" id="wifissid" maxlength="32"></div>
+    <div><label>Password</label><input type="password" id="wifipass" maxlength="64"></div>
+  </div>
+  <div class="small">Left empty, the device keeps whatever it already has.</div>
+</div>
+
+<div class="card">
+  <button class="alt" onclick="save()">Save to device</button>
+  <button class="danger" onclick="resetAll()">Start over (empty list)</button>
+  <div class="small" style="margin-top:8px">The device picks changes up on its next sync (boot or
+  <b>PAIR &rarr; OK</b>). It keeps working offline with the last saved list.</div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const KINDS = [["youtube", "YouTube link"], ["stream", "Radio / stream URL"],
+               ["m3u", "m3u playlist URL"], ["helper", "Hosted file URL"]];
+let cfg = null;
+
+function status(msg, ok = true) {
+  const el = $("status");
+  el.textContent = msg;
+  el.className = "status " + (ok ? "ok" : "err");
+}
+
+function code() { return $("code").value.trim().toUpperCase(); }
+
+function itemEl(side, folderIdx, item) {
+  const div = document.createElement("div");
+  div.className = "item";
+  div.innerHTML = `
+    <div class="row">
+      <div class="check" style="flex:0 0 auto">
+        <input type="checkbox" ${item.enabled ? "checked" : ""} data-f="enabled">
+        <label style="margin:0">on</label>
+      </div>
+      <div><label>Name</label><input type="text" data-f="name" maxlength="48" value=""></div>
+      <div style="flex:0 0 150px"><label>Kind</label><select data-f="kind"></select></div>
+    </div>
+    <label>URL</label>
+    <input type="url" data-f="url" value="">
+    <div style="text-align:right"><button class="danger" onclick="this.closest('.item').remove();refreshFolders()">remove</button></div>`;
+  div.querySelector('[data-f=name]').value = item.name ?? "";
+  div.querySelector('[data-f=url]').value = item.url ?? "";
+  const sel = div.querySelector('[data-f=kind]');
+  for (const [v, label] of KINDS) {
+    const o = document.createElement("option");
+    o.value = v; o.textContent = label;
+    if ((item.kind ?? "youtube") === v) o.selected = true;
+    sel.appendChild(o);
+  }
+  return div;
+}
+
+function folderEl(side, folder) {
+  const div = document.createElement("div");
+  div.className = "folder";
+  const head = document.createElement("div");
+  head.className = "row";
+  head.innerHTML = `<div><label>Folder name</label>
+      <input type="text" data-f="folder-name" maxlength="32"></div>
+    <div style="flex:0 0 auto"><label>&nbsp;</label>
+      <button class="alt" data-f="add">+ item</button>
+      <button class="danger" data-f="del">remove folder</button></div>`;
+  head.querySelector("input").value = folder.name ?? "";
+  div.appendChild(head);
+  const items = document.createElement("div");
+  items.dataset.f = "items";
+  div.appendChild(items);
+  for (const it of folder.items ?? []) items.appendChild(itemEl(side, 0, it));
+  head.querySelector('[data-f=add]').onclick = () => {
+    items.appendChild(itemEl(side, 0, { name: "", kind: "youtube", url: "", enabled: true }));
+    refreshFolders();
+  };
+  head.querySelector('[data-f=del]').onclick = () => { div.remove(); refreshFolders(); };
+  return div;
+}
+
+function addFolder(side, folder) {
+  $(side).appendChild(folderEl(side, folder ?? { name: "", items: [] }));
+  refreshFolders();
+}
+
+function refreshFolders() {
+  const sel = $("upfolder");
+  sel.innerHTML = "";
+  for (const side of ["library", "stations"]) {
+    for (const folder of $(side).querySelectorAll(".folder")) {
+      const name = folder.querySelector('[data-f=folder-name]').value || "(unnamed)";
+      const o = document.createElement("option");
+      o.value = side + "|" + name;
+      o.textContent = (side === "library" ? "Library: " : "Stations: ") + name;
+      sel.appendChild(o);
+    }
+  }
+}
+
+function collect() {
+  const side = (id) =>
+    [...$(id).querySelectorAll(".folder")].map((f) => ({
+      name: f.querySelector('[data-f=folder-name]').value.trim() || "Folder",
+      items: [...f.querySelectorAll(".item")].map((it) => ({
+        name: it.querySelector('[data-f=name]').value.trim() || "Item",
+        kind: it.querySelector('[data-f=kind]').value,
+        url: it.querySelector('[data-f=url]').value.trim(),
+        enabled: it.querySelector('[data-f=enabled]').checked,
+      })).filter((it) => it.url),
+    }));
+  return {
+    schema: 1,
+    configVersion: 1,
+    settings: {
+      volume: +$("volume").value,
+      shuffle: $("shuffle").checked,
+      repeat: $("repeat").value,
+      resolvers: [$("res0").value.trim(), $("res1").value.trim()].filter(Boolean),
+    },
+    wifi: { ssid: $("wifissid").value, pass: $("wifipass").value },
+    bt: cfg?.bt ?? { auto: true, mac: "", name: "" },
+    library: side("library"),
+    stations: side("stations"),
+    cloud: cfg?.cloud ?? { host: "", code: "", sync: false, rev: 0 },
+  };
+}
+
+function render() {
+  $("volume").value = cfg.settings?.volume ?? 80;
+  $("volval").textContent = $("volume").value;
+  $("shuffle").checked = !!cfg.settings?.shuffle;
+  $("repeat").value = cfg.settings?.repeat ?? "off";
+  $("res0").value = cfg.settings?.resolvers?.[0] ?? "https://pipedapi.kavin.rocks";
+  $("res1").value = cfg.settings?.resolvers?.[1] ?? "https://pipedapi.leptons.xyz";
+  $("wifissid").value = cfg.wifi?.ssid ?? "";
+  $("wifipass").value = cfg.wifi?.pass ?? "";
+  $("library").innerHTML = "";
+  $("stations").innerHTML = "";
+  for (const side of ["library", "stations"])
+    for (const f of cfg[side] ?? []) addFolder(side, f);
+  if (!(cfg.library ?? []).length) addFolder("library");
+  if (!(cfg.stations ?? []).length) addFolder("stations");
+  refreshFolders();
+}
+
+async function load() {
+  if (!code()) return status("Enter the code from the device's PAIR screen first.", false);
+  try {
+    const r = await fetch("/api/" + code());
+    if (r.status === 404) {
+      cfg = { schema: 1, settings: {}, library: [], stations: [] };
+      render();
+      return status("No list yet for this code — starting fresh. Set it up and press Save.");
+    }
+    if (!r.ok) throw new Error(await r.text());
+    cfg = await r.json();
+    render();
+    status(`Loaded. Revision ${cfg.cloud?.rev ?? 0}. Edit anything and press Save.`);
+  } catch (e) {
+    status("Load failed: " + e.message, false);
+  }
+}
+
+async function save() {
+  if (!code()) return status("Enter the code from the device's PAIR screen first.", false);
+  try {
+    const r = await fetch("/api/" + code(), {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(collect()),
+    });
+    const out = await r.json();
+    if (!r.ok) throw new Error((out.problems ?? [out.error]).join("; "));
+    status(`Saved (revision ${out.rev}). The device syncs at next boot or via PAIR > OK.`);
+  } catch (e) {
+    status("Save failed: " + e.message, false);
+  }
+}
+
+async function upload() {
+  const file = $("upfile").files[0];
+  const target = $("upfolder").value;
+  if (!file) return status("Choose a file first.", false);
+  if (!code()) return status("Enter the device code first.", false);
+  if (!target) return status("Add a folder first.", false);
+  try {
+    const r = await fetch(`/api/${code()}/file/${encodeURIComponent(file.name)}`, {
+      method: "PUT", body: file,
+    });
+    const out = await r.json();
+    if (!r.ok) throw new Error(out.error ?? "upload failed");
+    const [side, folderName] = target.split("|");
+    const folder = [...$(side).querySelectorAll(".folder")]
+      .find((f) => (f.querySelector('[data-f=folder-name]').value.trim() || "Folder") === folderName);
+    folder.querySelector('[data-f=items]').appendChild(
+      itemEl(side, 0, {
+        name: file.name.replace(/\.[^.]+$/, ""),
+        kind: "helper",
+        url: location.origin + out.url,
+        enabled: true,
+      }),
+    );
+    status(`Uploaded ${file.name}. It is in the folder now — press Save to finish.`);
+  } catch (e) {
+    status("Upload failed: " + e.message, false);
+  }
+}
+
+function resetAll() {
+  if (!confirm("Replace everything with an empty list?")) return;
+  cfg = { schema: 1, settings: {}, library: [], stations: [] };
+  render();
+  status("Cleared. Press Save to push this to the device.");
+}
+
+// deep-link: /?code=AB12CD opens the list directly
+const params = new URLSearchParams(location.search);
+if (params.get("code")) {
+  $("code").value = params.get("code").toUpperCase();
+  load();
+}
+$("myurl").textContent = location.origin + "/?code=XXXXXXXX";
+$("code").addEventListener("input", () => {
+  $("myurl").textContent = location.origin + "/?code=" + (code() || "XXXXXXXX");
+});
+</script>
+</body>
+</html>
