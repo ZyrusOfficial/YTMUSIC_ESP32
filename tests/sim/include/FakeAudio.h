@@ -53,6 +53,7 @@ class BluetoothA2DPSource {
   }
   void set_volume_control(A2DPVolumeControl*) {}
   void set_volume(uint8_t v) { sim().bt.volume = v; }
+  void cancel_discovery() {}  // real lib: sets is_end + esp_bt_gap_cancel_discovery
   void start(const char* = nullptr) {
     sim().bt.started = true;
     started_ = true;
@@ -116,7 +117,7 @@ class AudioFileSource {
   virtual uint32_t getSize() { return 0; }
   virtual uint32_t getPos() { return 0; }
   virtual bool loop() { return true; }
-  bool RegisterMetadataCB(AudioStatus::metadataCBFn fn, void* data) {
+  virtual bool RegisterMetadataCB(AudioStatus::metadataCBFn fn, void* data) {
     cb_.RegisterMetadataCB(fn, data);
     return true;
   }

@@ -30,7 +30,10 @@ class HttpFetcher {
       if (TLS_INSECURE) secure.setInsecure();
       c = &secure;
     }
-    c->setTimeout(timeoutMs / 1000 ? timeoutMs / 1000 : 5);
+    // Stream::setTimeout is MILLISECONDS, and on Arduino core 3.x (NetworkClient) it is
+    // ALSO the connect() timeout and SO_RCVTIMEO/SO_SNDTIMEO. Passing seconds here (an
+    // earlier bug: timeoutMs/1000) made every connection time out in 15 ms.
+    c->setTimeout(timeoutMs);
     if (!c->connect(u.host, urlDefaultPort(u))) return -1;
 
     char path[384];

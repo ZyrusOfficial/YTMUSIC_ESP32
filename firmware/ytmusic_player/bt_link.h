@@ -56,7 +56,16 @@ class BtLink {
     scanCount_ = 0;
     scanning_ = true;
     scanStartMs_ = millis();
+    // cancel_discovery() sets the lib's is_end flag so its GAP handler does NOT restart
+    // inquiry forever when we always return false from the ssid callback (source: the
+    // "Device discovery failed, continue to discover..." branch in BluetoothA2DPSource.cpp)
+    src_.cancel_discovery();
     esp_bt_gap_start_discovery(ESP_BT_INQ_MODE_GENERAL_INQUIRY, 8, 0);
+  }
+  // Ends the scan window: stop the radio inquiry so it cannot interfere with connect.
+  void scanStop() {
+    scanning_ = false;
+    src_.cancel_discovery();
   }
   bool scanning() const { return scanning_ && (millis() - scanStartMs_) < BT_SCAN_MS; }
   int scanCount() const { return scanCount_; }
@@ -64,12 +73,16 @@ class BtLink {
 
   bool connectTo(int idx) {
     if (idx < 0 || idx >= scanCount_) return false;
-    return connectMac(scan_[idx].mac);
+    return connectMac(scan_[idx].mac, scan_[idx].name);
   }
-  bool connectMac(const char* mac) {
+  bool connectMac(const char* mac, const char* name = nullptr) {
     esp_bd_addr_t bda;
     if (!parseMac(mac, bda)) return false;
+    if (name && name[0]) snprintf(pendingName_, sizeof(pendingName_), "%s", name);
     scanning_ = false;
+    // never connect while an inquiry is still running - it is flaky and the lib's
+    // reconnect logic expects discovery to be stopped before esp_a2d_connect
+    src_.cancel_discovery();
     return src_.connect_to(bda);
   }
 
@@ -89,6 +102,7 @@ class BtLink {
   BtDevice scan_[12];
   int scanCount_ = 0;
   char connectedName_[32] = {0};
+  char pendingName_[32] = {0};  // display name of the device we last tried to connect
 
   static uint8_t volumeToA2dp(int pct) {
     if (pct < 0) pct = 0;
@@ -129,18 +143,21 @@ class BtLink {
 
   // current ESP32-A2DP passes the peer/user data as void*; older releases used esp_bd_addr_t.
   // The argument is unused, so the void* form compiles against the latest library API.
+  // Passes the esp_a2d_connection_state_t value straight through (0=DISCONNECTED,
+  // 1=CONNECTING, 2=CONNECTED; 3=DISCONNECTING is ignored) so the loop's mapping to
+  // BtState cannot drift out of sync again. This was inverted once already.
   static void onConnection(esp_a2d_connection_state_t state, void* bda) {
     (void)bda;
     if (!self_) return;
     if (state == ESP_A2D_CONNECTION_STATE_CONNECTED) {
-      // name arrives via the discovery record we connected from; fall back to the MAC
-      if (self_->connectedName_[0] == 0) snprintf(self_->connectedName_, sizeof(self_->connectedName_), "speaker");
-      if (self_->onState_) self_->onState_(1);
+      snprintf(self_->connectedName_, sizeof(self_->connectedName_), "%s",
+               self_->pendingName_[0] ? self_->pendingName_ : "speaker");
+      if (self_->onState_) self_->onState_(2);
     } else if (state == ESP_A2D_CONNECTION_STATE_DISCONNECTED) {
       self_->connectedName_[0] = 0;
       if (self_->onState_) self_->onState_(0);
     } else if (state == ESP_A2D_CONNECTION_STATE_CONNECTING) {
-      if (self_->onState_) self_->onState_(2);
+      if (self_->onState_) self_->onState_(1);
     }
   }
 

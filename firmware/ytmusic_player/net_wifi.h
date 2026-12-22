@@ -19,7 +19,7 @@ class NetWifi {
   bool join(const char* ssid, const char* pass, uint32_t timeoutMs = WIFI_TIMEOUT_MS) {
     if (ssid == nullptr || ssid[0] == 0) return false;
     WiFi.disconnect();
-    WiFi.begin(ssid, pass);
+    WiFi.begin(ssid, (pass && pass[0]) ? pass : nullptr);  // open APs reject an empty-string passphrase
     uint32_t start = millis();
     while (WiFi.status() != WL_CONNECTED && millis() - start < timeoutMs) {
       delay(50);

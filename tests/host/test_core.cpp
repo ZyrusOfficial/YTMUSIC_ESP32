@@ -504,13 +504,13 @@ static void test_small_models() {
   CHECK(e.wheelChar() == 'A');
   CHECK(e.append());
   e.down();  // 'A' -> ' '
-  e.down();  // ' ' -> '/' (wrap to last charset char)
+  e.down();  // ' ' -> '~' (wrap to last charset char)
   CHECK(e.append());
-  CHECK_STR(e.text(), "A/");
+  CHECK_STR(e.text(), "A~");
   e.backspace();
   CHECK_STR(e.text(), "A");
   e.toggleCase();
-  e.up();  // '/' -> ' '
+  e.up();  // '~' -> ' '
   e.up();  // ' ' -> 'a'
   CHECK(e.wheelChar() == 'a');
   char win[6];
@@ -764,6 +764,36 @@ static void test_ui() {
   CHECK_STR(line, "BT chip ok");
 }
 
+// Regression tests for input-path bugs found on real hardware: the text editor must be
+// able to type ANY printable ASCII (WiFi passwords need symbols), and UiAction.text must
+// hold "<ssid 32>\n<password 63>" without truncation (was 80 -> silently cut passwords).
+static void test_input_safety() {
+  // 1. charset completeness across both case modes
+  yt::TextEdit ed;
+  ed.begin("pw", "", true);
+  bool have[128] = {false};
+  for (int mode = 0; mode < 2; mode++) {
+    char first = ed.wheelChar();
+    for (int guard = 0; guard < 200; guard++) {
+      have[(unsigned char)ed.wheelChar()] = true;
+      ed.up();
+      if (ed.wheelChar() == first) break;  // one full cycle
+    }
+    ed.toggleCase();
+  }
+  for (int c = 32; c < 127; c++) CHECK(have[c]);  // every printable ASCII reachable
+
+  // 2. editor buffer holds a 63-char password + NUL
+  ed.begin("pw", "", true);
+  for (int i = 0; i < 63; i++) CHECK(ed.append());
+  CHECK(ed.length() == 63);
+  CHECK(!ed.append());  // full at kMax-1
+
+  // 3. UiAction.text fits the worst-case WiFi combo
+  yt::UiAction a;
+  CHECK(sizeof(a.text) >= 96);  // 32 + 1 + 63
+}
+
 int main(int argc, char** argv) {
   setvbuf(stdout, NULL, _IONBF, 0);
   const char* dir = argc > 1 ? argv[1] : "tests/host/fixtures";
@@ -785,6 +815,8 @@ int main(int argc, char** argv) {
   test_small_models();
   printf("[run] test_ui\n");
   test_ui();
+  printf("[run] test_input_safety\n");
+  test_input_safety();
   printf("%d checks, %d failures\n", g_checks, g_fail);
   return g_fail == 0 ? 0 : 1;
 }
