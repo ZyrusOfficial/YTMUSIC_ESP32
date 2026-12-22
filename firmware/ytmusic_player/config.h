@@ -36,7 +36,8 @@ static const char* BT_LOCAL_NAME = "YTMUSIC-ESP32";
 // ---- cloud pairing (optional): your own Cloudflare Pages deployment of cloudflare/.
 // The PAIR screen shows a per-device code; the web page edits the device's config at
 // https://CLOUD_HOST/api/<code>. Leave "" to disable. Can also be set in config.json (cloud.host).
-static const char* CLOUD_HOST = "https://ytmusic.pages.dev";  // what the speaker sees
+// The official deployment; compiled in so pairing needs zero manual configuration.
+static const char* CLOUD_HOST = "https://ytmusic-esp32.pages.dev";  // what the speaker sees
 static const uint32_t BT_SCAN_MS = 12000;
 
 // ---- playback ----
