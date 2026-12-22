@@ -212,6 +212,17 @@ inline bool pipedParseStream(const char* json, size_t len, AudioPick& out) {
 }
 
 // True when a /streams response only offers HLS (live stream) — the caller shows a clear error.
+// Extract the HLS manifest URL of a live stream: {"livestream":true,"hlsUrl":"https://..."}.
+inline bool pipedParseLive(const char* json, size_t len, char* out, size_t max) {
+  JsonTok toks[256];
+  JsonDoc doc;
+  if (!doc.parse(json, len, toks, 256)) return false;
+  int root = doc.root();
+  int h = doc.objGet(root, "hlsUrl");
+  if (h < 0) h = doc.objGet(root, "hls");
+  return h >= 0 && doc.getString(h, out, max) && out[0] != 0;
+}
+
 inline bool pipedIsLiveOnly(const char* json, size_t len) {
   JsonTok toks[256];
   JsonDoc doc;

@@ -19,6 +19,9 @@
 #include "ui_model.h"
 #include "urltools.h"
 #include "ocr.h"
+#include "hls.h"
+#include "ts_demux.h"
+#include "tsbuild.h"
 
 static int g_fail = 0, g_checks = 0;
 #define CHECK(cond)                                                    \
@@ -219,6 +222,83 @@ static void test_catalog() {
   CHECK(cat.nextEnabled(f, 0, +1) == 0);   // item 1 disabled -> wraps to 0
   CHECK(cat.nextEnabled(f, 1, +1) == 0);
   CHECK(cat.nextEnabled(f, 0, -1) == 0);
+}
+
+// ---------------------------------------------------------------- hls / ts (live stations)
+static void test_hls() {
+  using namespace yt;
+  using namespace yt::testkit;
+  char out[512];
+
+  // urlResolve
+  urlResolve("https://hls.test/audio/media.m3u8", "seg1.ts", out, sizeof(out));
+  CHECK_STR(out, "https://hls.test/audio/seg1.ts");
+  urlResolve("https://hls.test/audio/media.m3u8", "/root/seg.ts", out, sizeof(out));
+  CHECK_STR(out, "https://hls.test/root/seg.ts");
+  urlResolve("https://hls.test/a/b.m3u8", "https://other/x.ts", out, sizeof(out));
+  CHECK_STR(out, "https://other/x.ts");
+  urlResolve("https://hls.test/a/b.m3u8", "//cdn.test/x.ts", out, sizeof(out));
+  CHECK_STR(out, "https://cdn.test/x.ts");
+
+  // master: audio-only variant beats mixed, EXT-X-MEDIA wins outright
+  const char* master =
+      "#EXTM3U\n"
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",URI=\"audio/rendition.m3u8\"\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=200000,CODECS=\"avc1.4d401f,mp4a.40.2\"\n"
+      "av/video.m3u8\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=128000,CODECS=\"mp4a.40.2\"\n"
+      "aud/only.m3u8\n";
+  CHECK(HlsMaster::pickVariant(master, strlen(master), "https://hls.test/master.m3u8", out, sizeof(out)));
+  CHECK_STR(out, "https://hls.test/audio/rendition.m3u8");  // EXT-X-MEDIA first
+
+  const char* master2 =
+      "#EXTM3U\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=200000,CODECS=\"avc1.4d401f,mp4a.40.2\"\n"
+      "av/video.m3u8\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=128000,CODECS=\"mp4a.40.2\"\n"
+      "aud/only.m3u8\n";
+  CHECK(HlsMaster::pickVariant(master2, strlen(master2), "https://hls.test/master.m3u8", out, sizeof(out)));
+  CHECK_STR(out, "https://hls.test/aud/only.m3u8");  // audio-only preferred
+
+  // media playlist: map, sequence, segments, endlist
+  const char* media =
+      "#EXTM3U\n"
+      "#EXT-X-TARGETDURATION:2\n"
+      "#EXT-X-MEDIA-SEQUENCE:42\n"
+      "#EXT-X-MAP:URI=\"init.mp4\"\n"
+      "#EXTINF:2.0,\n"
+      "seg42.cmfa\n"
+      "#EXTINF:2.0,\n"
+      "seg43.cmfa\n"
+      "#EXT-X-ENDLIST\n";
+  HlsMedia m;
+  CHECK(HlsMedia::parse(media, strlen(media), "https://hls.test/audio/media.m3u8", m));
+  CHECK(m.count == 2);
+  CHECK(m.mediaSequence == 42);
+  CHECK(m.endList);
+  CHECK(m.targetDuration == 2.0f);
+  CHECK_STR(m.initUrl, "https://hls.test/audio/init.mp4");
+  CHECK_STR(m.seg[0].url, "https://hls.test/audio/seg42.cmfa");
+  CHECK_STR(m.seg[1].url, "https://hls.test/audio/seg43.cmfa");
+
+  // TS: three ADTS frames split across packets come out byte-exact
+  uint8_t frames[72];  // 3 ADTS frames of 24 bytes
+  for (int i = 0; i < 3; i++) {
+    uint8_t* f = frames + i * 24;
+    f[0] = 0xFF; f[1] = 0xF1; f[2] = 0x50; f[3] = 0x80;
+    f[4] = 3; f[5] = 0x1F; f[6] = 0xFC;  // frame length 24
+    f[7] = (uint8_t)(0xA0 + i);
+    for (int k = 8; k < 24; k++) f[k] = (uint8_t)(i * 32 + k);
+  }
+  uint8_t seg[512], outb[512];
+  size_t segLen = buildTsSegment(frames, sizeof(frames), seg, sizeof(seg));
+  CHECK(segLen > 0 && segLen % 188 == 0);
+  size_t n = TsDemux::extractAdts(seg, segLen, outb, sizeof(outb));
+  CHECK(n == sizeof(frames));
+  CHECK(memcmp(outb, frames, sizeof(frames)) == 0);
+
+  // garbage in -> 0 out (no crash)
+  CHECK(TsDemux::extractAdts((const uint8_t*)"not a ts segment!", 17, outb, sizeof(outb)) == 0);
 }
 
 // ---------------------------------------------------------------- piped
@@ -693,6 +773,8 @@ int main(int argc, char** argv) {
   test_url();
   printf("[run] test_m3u\n");
   test_m3u();
+  printf("[run] test_hls\n");
+  test_hls();
   printf("[run] test_catalog\n");
   test_catalog();
   printf("[run] test_piped\n");
