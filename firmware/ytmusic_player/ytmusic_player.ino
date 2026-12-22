@@ -32,6 +32,7 @@
 #include "storage_fs.h"
 #include "config_sync.h"
 #include "bt_link.h"
+#include "serial_console.h"
 #include "audio_engine.h"
 
 using namespace yt;
@@ -98,6 +99,10 @@ static uint32_t sleepUntilMs = 0;
 static volatile int btStateEvent = -1;
 static volatile int avrcEvent = -1;
 
+// USB-serial console: type 'help' in the Arduino Serial Monitor (115200) to configure
+// WiFi/BT and control playback without the 4-button keyboard.
+static yt::SerialConsole console;
+
 static void handleAction(const UiAction& a);
 static void runSelftest();
 static void ensurePairCode();
@@ -145,6 +150,9 @@ static void startUrl(const char* url) {
   paused = false;
   if (!engine.play(url, catalog.volume)) {
     ui.flash("Cannot play", "stream failed", millis());
+    Serial.println("[AUDIO] FAILED to open stream");
+  } else {
+    Serial.printf("[AUDIO] playing %s\n", url);
   }
   publishPlayback();
 }
@@ -520,6 +528,214 @@ static void runSelftest() {
   for (int i = 0; i < 6; i++) Serial.printf("[SELFTEST] %s\n", ui.selftestLine(i));
 }
 
+
+// ---------------------------------------------------------------- USB-serial console
+static void serialPrintHelp() {
+  Serial.println("YTMUSIC-ESP32 serial console. Commands:");
+  Serial.println("  help                    this list");
+  Serial.println("  status                  wifi / bt / player / ram summary");
+  Serial.println("  wifi.scan               list nearby networks");
+  Serial.println("  wifi <ssid> | <pass>    set credentials, join and save (omit '| pass' for open)");
+  Serial.println("  bt.scan                 list nearby speakers");
+  Serial.println("  bt <n|mac>              connect to scanned speaker n (or a mac address)");
+  Serial.println("  bt.forget               unpair the speaker");
+  Serial.println("  play <url>              play a stream/playlist url directly");
+  Serial.println("  stop | pause | next | prev");
+  Serial.println("  vol <0-100>             set volume");
+  Serial.println("  resolver <0|1>          choose the youtube resolver");
+  Serial.println("  sync | pair | test | config | reboot");
+}
+
+static void serialPrintStatus() {
+  Serial.print("[STATUS] wifi: ");
+  if (net.connected()) {
+    Serial.printf("up  %s  ip %s  rssi %d\n", net.ssid(), net.ip(), net.rssi());
+  } else if (catalog.wifiSsid[0]) {
+    Serial.printf("down  (configured: \"%s\")\n", catalog.wifiSsid);
+  } else {
+    Serial.println("not configured - use: wifi <ssid> | <password>");
+  }
+  Serial.print("[STATUS] bt: ");
+  if (bt.connected()) {
+    Serial.printf("connected  %s  %s\n", bt.connectedName(), catalog.btMac);
+  } else if (catalog.btMac[0]) {
+    Serial.printf("down  (paired: %s %s)\n", catalog.btName, catalog.btMac);
+  } else {
+    Serial.println("not paired - use: bt.scan then bt <n>");
+  }
+  Serial.printf("[STATUS] player: %s  vol %d  item %s\n",
+                engine.playing() ? (paused ? "paused" : "playing") : "stopped",
+                catalog.volume, playCtx.active ? itemName(playCtx) : "-");
+  Serial.printf("[STATUS] ram %uKB  pair %s  rev %u  resolver %s\n",
+                (unsigned)(esp_get_free_heap_size() / 1024), catalog.cloudCode,
+                (unsigned)catalog.cloudRev, catalog.resolvers[0]);
+}
+
+// "wifi <ssid> | <password>" (or "wifi <ssid>" for an open network)
+static void serialWifiCmd(const char* rest) {
+  if (!rest[0]) {
+    Serial.println("usage: wifi <ssid> | <password>");
+    return;
+  }
+  char ssid[33] = {0}, pass[65] = {0};
+  const char* bar = strchr(rest, '|');
+  size_t sl = bar ? (size_t)(bar - rest) : strlen(rest);
+  while (sl > 0 && rest[sl - 1] == ' ') sl--;
+  if (sl > 32) sl = 32;
+  memcpy(ssid, rest, sl);
+  if (bar) {
+    const char* p = bar + 1;
+    while (*p == ' ') p++;
+    snprintf(pass, sizeof(pass), "%s", p);
+    size_t pl = strlen(pass);
+    while (pl > 0 && pass[pl - 1] == ' ') pass[--pl] = 0;
+  }
+  Serial.printf("[WIFI] joining \"%s\"...\n", ssid);
+  if (net.join(ssid, pass)) {
+    strcpy(catalog.wifiSsid, ssid);
+    strcpy(catalog.wifiPass, pass);
+    storage.save(catalog);
+    ui.onWifi(true, net.ssid(), net.rssi(), net.ip());
+    Serial.printf("[WIFI] connected %s  ip %s  rssi %d\n", net.ssid(), net.ip(), net.rssi());
+  } else {
+    Serial.println("[WIFI] join FAILED (check password / range)");
+  }
+}
+
+static void serialBtCmd(const char* arg) {
+  if (strchr(arg, ':')) {
+    // explicit mac
+    if (bt.connectMac(arg, "speaker")) {
+      snprintf(catalog.btMac, sizeof(catalog.btMac), "%s", arg);
+      snprintf(catalog.btName, sizeof(catalog.btName), "%s", "speaker");
+      catalog.btAuto = true;
+      storage.save(catalog);
+      Serial.printf("[BT] connecting to %s...\n", arg);
+    } else {
+      Serial.println("[BT] connect FAILED (bad mac?)");
+    }
+    return;
+  }
+  int idx = atoi(arg);
+  if (arg[0] == 0 || idx < 0 || idx >= bt.scanCount()) {
+    Serial.printf("usage: bt <n>   (0..%d from the last bt.scan) or bt <mac>\n",
+                  bt.scanCount() > 0 ? bt.scanCount() - 1 : 0);
+    return;
+  }
+  const BtDevice& d = bt.scanResult(idx);
+  if (bt.connectTo(idx)) {
+    strcpy(catalog.btMac, d.mac);
+    strcpy(catalog.btName, d.name);
+    catalog.btAuto = true;
+    storage.save(catalog);
+    ui.onBt(BT_CONNECTING, d.name);
+    Serial.printf("[BT] connecting to %s (%s)...\n", d.name, d.mac);
+  } else {
+    Serial.println("[BT] connect FAILED");
+  }
+}
+
+static void handleSerialCmd(void* ctx, int argc, char** argv, const char* rest) {
+  (void)ctx;
+  const char* cmd = argv[0];
+  if (strcmp(cmd, "help") == 0) {
+    serialPrintHelp();
+  } else if (strcmp(cmd, "status") == 0) {
+    serialPrintStatus();
+  } else if (strcmp(cmd, "wifi.scan") == 0) {
+    net.scanStart();
+    wifiScanning = true;
+    wifiScanStartMs = millis();
+    ui.onWifiScanClear();
+    Serial.println("[WIFI] scanning...");
+  } else if (strcmp(cmd, "wifi") == 0) {
+    serialWifiCmd(rest);
+  } else if (strcmp(cmd, "bt.scan") == 0) {
+    bt.scanStart();
+    btScanning = true;
+    Serial.println("[BT] scanning ~12s...");
+  } else if (strcmp(cmd, "bt") == 0) {
+    serialBtCmd(argc > 1 ? argv[1] : "");
+  } else if (strcmp(cmd, "bt.forget") == 0) {
+    catalog.btMac[0] = 0;
+    catalog.btAuto = false;
+    storage.save(catalog);
+    ui.onBt(BT_DOWN, "");
+    Serial.println("[BT] speaker forgotten");
+  } else if (strcmp(cmd, "play") == 0) {
+    if (!rest[0]) {
+      Serial.println("usage: play <url>");
+      return;
+    }
+    playCtx.reset();
+    startUrl(rest);
+  } else if (strcmp(cmd, "stop") == 0) {
+    UiAction a;
+    memset(&a, 0, sizeof(a));
+    a.kind = ACT_STOP;
+    handleAction(a);
+    Serial.println("[AUDIO] stopped");
+  } else if (strcmp(cmd, "pause") == 0) {
+    UiAction a;
+    memset(&a, 0, sizeof(a));
+    a.kind = ACT_PAUSE_TOGGLE;
+    handleAction(a);
+    Serial.printf("[AUDIO] %s\n", paused ? "paused" : "resumed");
+  } else if (strcmp(cmd, "next") == 0) {
+    UiAction a;
+    memset(&a, 0, sizeof(a));
+    a.kind = ACT_NEXT;
+    handleAction(a);
+  } else if (strcmp(cmd, "prev") == 0) {
+    UiAction a;
+    memset(&a, 0, sizeof(a));
+    a.kind = ACT_PREV;
+    handleAction(a);
+  } else if (strcmp(cmd, "vol") == 0) {
+    int v = argc > 1 ? atoi(argv[1]) : -1;
+    if (v < 0 || v > 100) {
+      Serial.println("usage: vol <0-100>");
+      return;
+    }
+    UiAction a;
+    memset(&a, 0, sizeof(a));
+    a.kind = ACT_VOLUME;
+    a.a = v;
+    handleAction(a);
+    Serial.printf("[AUDIO] volume %d\n", v);
+  } else if (strcmp(cmd, "resolver") == 0) {
+    int n = argc > 1 ? atoi(argv[1]) : -1;
+    if (n < 0 || n >= Catalog::kResolvers) {
+      Serial.println("usage: resolver <0|1>");
+      return;
+    }
+    UiAction a;
+    memset(&a, 0, sizeof(a));
+    a.kind = ACT_SETTING;
+    a.a = 10 + n;
+    handleAction(a);
+    Serial.printf("[STATUS] resolver now %s\n", catalog.resolvers[0]);
+  } else if (strcmp(cmd, "sync") == 0) {
+    doCloudSync(millis());
+  } else if (strcmp(cmd, "pair") == 0) {
+    ensurePairCode();
+    Serial.printf("[PAIR] code %s  site %s  open %s/?code=%s\n",
+                  catalog.cloudCode, catalog.cloudHost, catalog.cloudHost, catalog.cloudCode);
+  } else if (strcmp(cmd, "test") == 0) {
+    runSelftest();
+  } else if (strcmp(cmd, "config") == 0) {
+    char* buf = scratchBuf(8192);
+    catalog.serialize(buf, 8192);
+    Serial.println(buf);
+  } else if (strcmp(cmd, "reboot") == 0) {
+    Serial.println("[BOOT] rebooting...");
+    delay(100);
+    ESP.restart();
+  } else {
+    Serial.printf("unknown command \"%s\" - type help\n", cmd);
+  }
+}
+
 // ---------------------------------------------------------------- setup / loop
 static void bootStep(const char* msg) {
   snprintf(bootMsg, sizeof(bootMsg), "%s", msg);
@@ -533,6 +749,8 @@ void setup() {
   Serial.begin(115200);
   delay(50);
   Serial.println("\n[BOOT] YTMUSIC ESP32 starting");
+  console.begin(handleSerialCmd, nullptr);
+  Serial.println("[BOOT] serial console ready - type help");
 
   // big tables on the heap - constructed here, not in static initializers
   catalogPtr = new Catalog();
@@ -600,6 +818,9 @@ void setup() {
 void loop() {
   uint32_t now = millis();
 
+  // ---- USB-serial console ----
+  while (Serial.available() > 0) console.feed((char)Serial.read());
+
   // ---- buttons (press edge starts hold timer; release fires tap or hold) ----
   uint64_t mask = debouncer.update(pads.scan());
   uint64_t held = debouncer.held();
@@ -629,6 +850,8 @@ void loop() {
     btStateEvent = -1;
     // raw esp_a2d_connection_state_t: 0=DISCONNECTED 1=CONNECTING 2=CONNECTED
     ui.onBt(st == 2 ? BT_CONNECTED : st == 1 ? BT_CONNECTING : BT_DOWN, bt.connectedName());
+    Serial.printf("[BT] %s%s%s\n", st == 2 ? "speaker connected: " : st == 1 ? "connecting..." : "disconnected",
+                  st == 2 ? bt.connectedName() : "", st == 0 ? "" : "");
     if (st == 2) ui.flash("Speaker connected", bt.connectedName(), now);
   }
   if (avrcEvent >= 0) {
@@ -675,22 +898,30 @@ void loop() {
       ui.flash("WiFi scan failed", "try again", now);
     } else if (n >= 0) {
       wifiScanning = false;
+      Serial.printf("[WIFI] %d networks:\n", n);
       for (int i = 0; i < n && i < 10; i++) {
         char ssid[33];
         int rssi;
-        if (net.scanResult(i, ssid, sizeof(ssid), &rssi)) ui.onWifiScanResult(i, ssid, rssi);
+        if (net.scanResult(i, ssid, sizeof(ssid), &rssi)) {
+          ui.onWifiScanResult(i, ssid, rssi);
+          Serial.printf("[WIFI]   %s  rssi %d\n", ssid, rssi);
+        }
       }
       net.scanClear();
+      Serial.println("[WIFI] use: wifi <ssid> | <password>");
     }
   }
   if (btScanning && !bt.scanning()) {
     btScanning = false;
     bt.scanStop();  // kill the radio inquiry (and the lib's auto-restart loop) at the deadline
+    Serial.printf("[BT] %d speakers:\n", bt.scanCount());
     for (int i = 0; i < bt.scanCount() && i < 12; i++) {
       const BtDevice& d = bt.scanResult(i);
       ui.onBtScanResult(i, d.name, d.mac, d.rssi);
+      Serial.printf("[BT]   %2d: %s  %s  rssi %d\n", i, d.name, d.mac, d.rssi);
     }
     ui.onBtScanDone();
+    Serial.println("[BT] use: bt <n>   (or bt <mac>)");
   }
 
   // ---- sleep timer ----

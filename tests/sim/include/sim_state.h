@@ -103,6 +103,7 @@ struct SimState {
   uint64_t timeUs = 0;
   std::set<int> pressedPins;
   std::string serialIn, serialOut;
+  size_t serialInPos = 0;  // read cursor for Serial.read()
   std::string flashDir = "/tmp/ytmusic_sim_flash";
   OledModel oled;
   BtSim bt;

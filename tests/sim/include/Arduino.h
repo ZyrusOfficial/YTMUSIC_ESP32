@@ -34,6 +34,11 @@ static EspClass ESP;
 
 struct SerialClass {
   void begin(unsigned long) {}
+  int available() { return (int)(sim().serialIn.size() - sim().serialInPos); }
+  int read() {
+    if (sim().serialInPos >= sim().serialIn.size()) return -1;
+    return (unsigned char)sim().serialIn[sim().serialInPos++];
+  }
   void println(const char* s) { sim().serialOut += s; sim().serialOut += "\n"; }
   void println(const std::string& s) { sim().serialOut += s + "\n"; }
   void print(const char* s) { sim().serialOut += s; }

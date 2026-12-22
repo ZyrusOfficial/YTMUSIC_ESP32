@@ -587,6 +587,68 @@ static void scenario_resolve_failure() {
   sim().net.faults.clear();
 }
 
+
+static void scenario_serial_console() {
+  printf("[SIM] scenario: USB-serial console\n");
+  sim().serialIn.clear();
+  sim().serialInPos = 0;
+
+  // configure WiFi by typing - including an ssid with a space and a symbol password
+  sim().serialIn += "wifi Home WiFi | s3cr3t!\n";
+  runMs(200);
+  CHECK(sim().net.wifiUp);
+  CHECK_STR(catalog.wifiSsid, "Home WiFi");
+  CHECK_STR(catalog.wifiPass, "s3cr3t!");
+  CHECK(sim().serialOut.find("[WIFI] connected") != std::string::npos);
+  std::string cfg = readFileStr(sim().flashDir + "/config.json");
+  CHECK(cfg.find("s3cr3t!") != std::string::npos);  // persisted
+
+  // open network (no password)
+  sim().serialIn += "wifi OpenCafe\n";
+  runMs(200);
+  CHECK(sim().net.wifiUp);
+  CHECK_STR(catalog.wifiSsid, "OpenCafe");
+  CHECK_STR(catalog.wifiPass, "");
+
+  // volume over serial
+  sim().serialIn += "vol 40\n";
+  runMs(100);
+  CHECK(catalog.volume == 40);
+
+  // BT scan + connect over serial
+  sim().serialIn += "bt.scan\n";
+  runMs(100);
+  simBtDiscoverNow();
+  runMs(13000);
+  CHECK(sim().serialOut.find("JBL Go") != std::string::npos);
+  sim().serialIn += "bt 0\n";
+  runMs(200);
+  CHECK(sim().bt.connected);
+  CHECK_STR(catalog.btMac, "aa:bb:cc:11:22:33");
+  CHECK(sim().serialOut.find("[BT] connecting to JBL Go") != std::string::npos);
+
+  // status / help / config / unknown
+  sim().serialIn += "status\nhelp\nconfig\npair\n";
+  runMs(100);
+  CHECK(sim().serialOut.find("[STATUS] wifi: up") != std::string::npos);
+  CHECK(sim().serialOut.find("serial console. Commands") != std::string::npos);
+  CHECK(sim().serialOut.find("\"schema\"") != std::string::npos);
+  CHECK(sim().serialOut.find("[PAIR] code") != std::string::npos);
+  sim().serialIn += "frobnicate\n";
+  runMs(100);
+  CHECK(sim().serialOut.find("unknown command") != std::string::npos);
+
+  // play/stop over serial against the staged station server
+  writeFileStr(sanitizePath("/console.mp3"), std::string(6000, 'x'));
+  sim().serialIn += "play http://radio.test/console.mp3\n";
+  runMs(400);
+  CHECK(sim().net.hits.count("/console.mp3") == 1);
+  sim().serialIn += "stop\n";
+  runMs(100);
+  CHECK(!engine.playing());
+  trace("after serial console");
+}
+
 int main(int argc, char** argv) {
   if (argc > 1) fixturesDir = argv[1];
   printf("[SIM] YTMUSIC ESP32 simulator starting\n");
@@ -600,6 +662,7 @@ int main(int argc, char** argv) {
   scenario_live_station();
   scenario_selftest();
   scenario_resolve_failure();
+  scenario_serial_console();
 
   printf("\nSIM RESULT: %d checks, %d failures\n", g_checks, g_fail);
   return g_fail ? 1 : 0;

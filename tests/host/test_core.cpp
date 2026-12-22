@@ -16,6 +16,7 @@
 #include "m3u.h"
 #include "piped.h"
 #include "textedit.h"
+#include "serial_console.h"
 #include "ui_model.h"
 #include "urltools.h"
 #include "ocr.h"
@@ -794,6 +795,68 @@ static void test_input_safety() {
   CHECK(sizeof(a.text) >= 96);  // 32 + 1 + 63
 }
 
+
+// Serial console parser: tokenizing, rest-of-line capture (wifi "ssid | pass"), CRLF,
+// backspace editing, control-byte filtering and long-line safety.
+struct Cap {
+  int argc = 0;
+  char cmd[16] = {0};
+  char rest[128] = {0};
+  char args[4][32] = {{0}};
+  int calls = 0;
+};
+static void capHandler(void* ctx, int argc, char** argv, const char* rest) {
+  Cap* c = (Cap*)ctx;
+  c->calls++;
+  c->argc = argc;
+  snprintf(c->cmd, sizeof(c->cmd), "%s", argv[0]);
+  snprintf(c->rest, sizeof(c->rest), "%s", rest);
+  for (int i = 1; i < argc && i < 4; i++) snprintf(c->args[i - 1], sizeof(c->args[0]), "%s", argv[i]);
+}
+static void feedAll(yt::SerialConsole& c, const char* s) {
+  for (const char* p = s; *p; p++) c.feed(*p);
+}
+static void test_serial_console_parser() {
+  yt::SerialConsole con;
+  Cap cap;
+  con.begin(capHandler, &cap);
+
+  // wifi with spaces + pipe separator survives intact as rest-of-line
+  feedAll(con, "wifi Home WiFi | s3cr3t!\r\n");
+  CHECK(cap.calls == 1);
+  CHECK_STR(cap.cmd, "wifi");
+  CHECK_STR(cap.rest, "Home WiFi | s3cr3t!");
+
+  // CRLF dispatches exactly once
+  feedAll(con, "status\r\n");
+  CHECK(cap.calls == 2);
+  CHECK_STR(cap.cmd, "status");
+  CHECK_STR(cap.rest, "");
+
+  // simple tokens
+  feedAll(con, "vol 40\n");
+  CHECK(cap.argc == 2);
+  CHECK_STR(cap.args[0], "40");
+
+  // backspace/DEL editing: "abc" DEL DEL "Z" -> "aZ"
+  feedAll(con, "abc\177\177Z\n");
+  CHECK_STR(cap.cmd, "aZ");
+
+  // empty lines are ignored
+  feedAll(con, "\r\n\n\r");
+  CHECK(cap.calls == 4);
+
+  // control bytes dropped; long lines truncate safely (ASan-clean)
+  feedAll(con, "play \x01\x02http://x/y");
+  for (int i = 0; i < 300; i++) con.feed('z');
+  con.feed('\n');
+  CHECK_STR(cap.cmd, "play");
+  CHECK(cap.rest[0] == 'h');
+
+  // whitespace-only line -> no dispatch
+  feedAll(con, "   \t  \n");
+  CHECK(cap.calls == 5);
+}
 int main(int argc, char** argv) {
   setvbuf(stdout, NULL, _IONBF, 0);
   const char* dir = argc > 1 ? argv[1] : "tests/host/fixtures";
@@ -817,6 +880,8 @@ int main(int argc, char** argv) {
   test_ui();
   printf("[run] test_input_safety\n");
   test_input_safety();
+  printf("[run] test_serial_console_parser\n");
+  test_serial_console_parser();
   printf("%d checks, %d failures\n", g_checks, g_fail);
   return g_fail == 0 ? 0 : 1;
 }
