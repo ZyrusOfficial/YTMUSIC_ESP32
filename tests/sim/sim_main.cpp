@@ -9,7 +9,7 @@
 int32_t (*SimBtHooks::dataCb)(Frame*, int32_t) = nullptr;
 bool (*SimBtHooks::ssidCb)(const char*, esp_bd_addr_t, int) = nullptr;
 void (*SimBtHooks::avrcCb)(uint8_t, bool) = nullptr;
-void (*SimBtHooks::stateCb)(esp_a2d_connection_state_t, esp_bd_addr_t) = nullptr;
+void (*SimBtHooks::stateCb)(esp_a2d_connection_state_t, void*) = nullptr;
 
 // ---- bring in the real firmware ----
 #include "../../firmware/ytmusic_player/ytmusic_player.ino"
