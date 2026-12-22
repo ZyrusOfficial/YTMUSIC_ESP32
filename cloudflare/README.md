@@ -27,19 +27,14 @@ Separation between users is just the code: nothing is private by design.
 
 ## Deploy (free tier, ~5 minutes)
 
-1. Create a Cloudflare account, then a KV namespace (Workers & Pages → KV) — call it
-   `ytmusic-config`. Optionally create an R2 bucket `ytmusic-audio` (only for file uploads).
-2. From this directory:
-
-   ```bash
-   npx wrangler login
-   npx wrangler pages project create ytmusic-esp32 --production-branch main
-   npx wrangler pages deploy site
-   ```
-
-3. In the Pages project → **Settings → Bindings**:
-   - add **KV namespace** binding: variable name `CONFIG_KV` → your `ytmusic-config`
-   - (optional) add **R2 bucket** binding: variable name `AUDIO_R2` → `ytmusic-audio`
+1. Create a KV namespace in the Cloudflare dashboard (**Storage & databases → Workers KV**) —
+   call it `ytmusic-config`. Optionally an R2 bucket `ytmusic-audio` (only for file uploads).
+2. Put your namespace id into `cloudflare/wrangler.toml` (`[[kv_namespaces]] id = ...`). The
+   binding name must stay `CONFIG_KV`. *(The dashboard's "Add" button under Settings → Bindings
+   is disabled because wrangler.toml manages bindings for this project — that's expected.)*
+3. Deploy: **Workers & Pages → Create → Continue to Pages → Connect to Git** → this repo →
+   root directory `cloudflare`, build command empty, build output directory `site`. Or with CLI:
+   `npx wrangler pages project create ytmusic-esp32 --production-branch main && npx wrangler pages deploy site`.
 4. Open the printed `https://ytmusic-esp32.pages.dev` URL — that's your site.
 5. On the device: set `CLOUD_HOST` in `firmware/ytmusic_player/config.h` to that URL (or set
    `cloud.host` in the device's config.json), reflash. The **PAIR** screen shows the code.
