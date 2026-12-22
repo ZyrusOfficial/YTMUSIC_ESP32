@@ -75,9 +75,11 @@ class TextEdit {
   bool submitted_;
   bool cancelled_;
 
+  // Full printable ASCII split over the two case modes (WiFi passwords need symbols:
+  // !#$%&()*+ etc. were missing, so typical passwords could not be typed).
   const char* charset() const {
-    return upper_ ? " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_@.:/"
-                  : " abcdefghijklmnopqrstuvwxyz0123456789-_@.:/";
+    return upper_ ? " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
+                  : " abcdefghijklmnopqrstuvwxyz0123456789!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";
   }
   static void strCopyN(char* dst, size_t max, const char* src, size_t n) {
     if (max == 0) return;

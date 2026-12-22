@@ -89,6 +89,7 @@ static bool paused = false;
 static uint32_t lastButtonMs = 0;
 static uint32_t lastRenderMs = 0;
 static bool wifiScanning = false;
+static uint32_t wifiScanStartMs = 0;
 static bool btScanning = false;
 static char bootMsg[32] = "starting";
 static uint32_t sleepUntilMs = 0;
@@ -362,9 +363,10 @@ static void handleAction(const UiAction& a) {
         strcpy(catalog.btName, d.name);
         catalog.btAuto = true;
         storage.save(catalog);
-        ui.onBt(2, d.name);
+        ui.onBt(BT_CONNECTING, d.name);  // real state arrives via the A2DP callback
       } else {
         ui.flash("BT connect failed", bt.scanResult(a.a).name, millis());
+        ui.onBt(BT_DOWN, "");
       }
       break;
     }
@@ -377,6 +379,7 @@ static void handleAction(const UiAction& a) {
     case ACT_WIFI_SCAN:
       net.scanStart();
       wifiScanning = true;
+      wifiScanStartMs = millis();
       ui.onWifiScanClear();
       break;
     case ACT_WIFI_CONNECT: {
@@ -514,7 +517,7 @@ static void runSelftest() {
   if (HttpFetcher::get(probe, body, sizeof(body), 5000) >= 0) resolverOk = true;
   snprintf(line, sizeof(line), "Resolver %s", resolverOk ? "ok" : "FAIL");
   ui.setSelftest(5, line);
-  Serial.printf("[SELFTEST] %s | %s | %s | %s | %s | %s\n", line, "bt", "wifi", "ram", "psram", "resolver");
+  for (int i = 0; i < 6; i++) Serial.printf("[SELFTEST] %s\n", ui.selftestLine(i));
 }
 
 // ---------------------------------------------------------------- setup / loop
@@ -585,12 +588,13 @@ void setup() {
   engine.begin();
   bt.begin(AudioEngine::provideFrames, onBtState, onBtAvrc);
   bt.setVolume(catalog.volume);
-  if (catalog.btMac[0] && catalog.btAuto) bt.connectMac(catalog.btMac);
+  if (catalog.btMac[0] && catalog.btAuto) bt.connectMac(catalog.btMac, catalog.btName);
 
   bootStep("ready");
   delay(300);
   ui.goMenu();
   renderNow();
+  if (!catalog.wifiSsid[0]) ui.flash("WiFi not set", "open WiFi menu", millis());
 }
 
 void loop() {
@@ -623,8 +627,9 @@ void loop() {
   if (btStateEvent >= 0) {
     int st = btStateEvent;
     btStateEvent = -1;
+    // raw esp_a2d_connection_state_t: 0=DISCONNECTED 1=CONNECTING 2=CONNECTED
     ui.onBt(st == 2 ? BT_CONNECTED : st == 1 ? BT_CONNECTING : BT_DOWN, bt.connectedName());
-    if (st == 1) ui.flash("Speaker connected", bt.connectedName(), now);
+    if (st == 2) ui.flash("Speaker connected", bt.connectedName(), now);
   }
   if (avrcEvent >= 0) {
     int cmd = avrcEvent;
@@ -664,7 +669,11 @@ void loop() {
   // ---- async scans ----
   if (wifiScanning) {
     int n = net.scanCount();
-    if (n >= 0) {
+    if (n < 0 && (now - wifiScanStartMs) > 15000) {
+      // scanComplete() stays -1/-2 forever on failure; never leave the user at "Scanning..."
+      wifiScanning = false;
+      ui.flash("WiFi scan failed", "try again", now);
+    } else if (n >= 0) {
       wifiScanning = false;
       for (int i = 0; i < n && i < 10; i++) {
         char ssid[33];
@@ -676,6 +685,7 @@ void loop() {
   }
   if (btScanning && !bt.scanning()) {
     btScanning = false;
+    bt.scanStop();  // kill the radio inquiry (and the lib's auto-restart loop) at the deadline
     for (int i = 0; i < bt.scanCount() && i < 12; i++) {
       const BtDevice& d = bt.scanResult(i);
       ui.onBtScanResult(i, d.name, d.mac, d.rssi);

@@ -90,6 +90,7 @@ struct BtSim {
 struct NetSim {
   std::string serverDir;
   bool wifiUp = false;
+  uint32_t timeoutMs = 0;  // last Stream::setTimeout seen by WiFiClient (guard: >= 1000)
   std::string ssid, ip = "192.168.1.77";
   std::vector<std::pair<std::string, int>> aps;  // ssid, rssi
   int scanCountdown = -1;                        // -1 idle

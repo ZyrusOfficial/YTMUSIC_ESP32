@@ -55,7 +55,9 @@ static WiFiClass WiFi;
 // HTTP client fake: serves files from sim().net.serverDir keyed by a sanitized request path.
 class WiFiClient {
  public:
-  void setTimeout(uint32_t) {}
+  virtual ~WiFiClient() {}
+  void setTimeout(uint32_t t) { sim().net.timeoutMs = t; }  // regression guard for the 15ms bug
+  void stop() { connected_ = false; }
   bool connect(const char* host, int port) {
     connected_ = !sim().net.faults.count("offline");
     (void)host;

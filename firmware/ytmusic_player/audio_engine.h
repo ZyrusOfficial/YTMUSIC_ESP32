@@ -262,6 +262,199 @@ class ReplaySource : public AudioFileSource {
 //   TS  (.ts): TsDemux extracts ADTS frames from each segment
 // read() blocks briefly on segment downloads (same as the HTTP sources) and returns 0 only
 // when the stream really ended (ENDLIST) or failed.
+// HTTP(S) stream opener with ICY metadata support.
+//
+// Replaces AudioFileSourceICYStream, which owns a plain (non-TLS) NetworkClient and can
+// therefore NEVER open https:// URLs - Piped audio URLs and most modern radio streams are
+// TLS, so playback failed with "Cannot play". This one speaks both schemes, follows
+// redirects (googlevideo and radio CDNs 302 often), requests Icy-MetaData:1 and delivers
+// StreamTitle through the standard AudioFileSource metadata callback.
+class WebStreamSource : public AudioFileSource {
+ public:
+  ~WebStreamSource() override { close(); }
+
+  bool open(const char* url) override {
+    close();
+    snprintf(urlBuf_, sizeof(urlBuf_), "%s", url ? url : "");
+    for (int hop = 0; hop < 4; hop++) {
+      UrlParts u;
+      if (!urlParse(urlBuf_, u)) return false;
+      WiFiClient* c;
+      if (u.https()) {
+        WiFiClientSecure* sec = new WiFiClientSecure();
+        if (TLS_INSECURE) sec->setInsecure();
+        c = sec;
+      } else {
+        c = new WiFiClient();
+      }
+      c->setTimeout(8000);
+      if (!c->connect(u.host, urlDefaultPort(u))) {
+        delete c;
+        return false;
+      }
+      c_ = c;
+      snprintf(pathBuf_, sizeof(pathBuf_), "%s%s%s", u.path, u.query[0] ? "?" : "", u.query);
+      c_->printf("GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: YTMUSIC-ESP32\r\n"
+                 "Icy-MetaData: 1\r\nConnection: close\r\n\r\n", pathBuf_, u.host);
+      // status line + headers
+      char line[192];
+      int status = 0;
+      if (!readLine(line, sizeof(line)) || strncmp(line, "HTTP/", 5) != 0) {
+        close();
+        return false;
+      }
+      const char* sp = strchr(line, ' ');
+      status = sp ? atoi(sp + 1) : 0;
+      locBuf_[0] = 0;
+      int metaint = 0;
+      for (;;) {
+        if (!readLine(line, sizeof(line))) {
+          close();
+          return false;
+        }
+        if (!line[0]) break;
+        if (strncasecmp(line, "icy-metaint:", 12) == 0) metaint = atoi(line + 12);
+        else if (strncasecmp(line, "Location:", 9) == 0) snprintf(locBuf_, sizeof(locBuf_), "%s", line + 9);
+      }
+      if (status >= 300 && status < 400 && locBuf_[0]) {
+        c_->stop();
+        delete c_;
+        c_ = nullptr;
+        // absolute or relative redirect (built into pathBuf_, then copied up - never
+        // snprintf a buffer from itself)
+        if (strncmp(locBuf_, "http", 4) == 0) {
+          snprintf(pathBuf_, sizeof(pathBuf_), "%s", locBuf_);
+        } else {
+          snprintf(pathBuf_, sizeof(pathBuf_), "%s://%s:%d%s", u.https() ? "https" : "http",
+                   u.host, (int)urlDefaultPort(u), locBuf_);
+        }
+        snprintf(urlBuf_, sizeof(urlBuf_), "%s", pathBuf_);
+        continue;
+      }
+      if (status != 200) {
+        close();
+        return false;
+      }
+      metaInt_ = metaint;
+      metaLeft_ = metaint;
+      open_ = true;
+      return true;
+    }
+    return false;
+  }
+
+  // blocking read like the lib's ICYStream: returns >0 bytes, or 0 on a dead stream
+  uint32_t read(void* data, uint32_t len) override {
+    uint32_t start = millis();
+    for (;;) {
+      uint32_t n = pump(data, len);
+      if (n > 0 || !open_) return n;
+      if (millis() - start > 10000) {
+        open_ = false;
+        return 0;
+      }
+      delay(2);
+    }
+  }
+  uint32_t readNonBlock(void* data, uint32_t len) override { return pump(data, len); }
+
+  bool seek(int32_t, int) override { return false; }
+  bool close() override {
+    open_ = false;
+    if (c_) {
+      c_->stop();
+      delete c_;
+      c_ = nullptr;
+    }
+    return true;
+  }
+  bool isOpen() override { return open_; }
+  uint32_t getSize() override { return 0; }
+  uint32_t getPos() override { return pos_; }
+
+  // captured directly so metadata works regardless of the AudioStatus internals
+  bool RegisterMetadataCB(AudioStatus::metadataCBFn fn, void* data) override {
+    mdFn_ = fn;
+    mdData_ = data;
+    return true;
+  }
+
+ private:
+  char urlBuf_[384] = {0};   // redirect-following current URL
+  char pathBuf_[384] = {0};  // request path / rebuilt redirect target
+  char locBuf_[256] = {0};   // Location header
+  WiFiClient* c_ = nullptr;
+  bool open_ = false;
+  uint32_t pos_ = 0;
+  int metaInt_ = 0;    // bytes of stream between ICY metadata blocks (0 = none)
+  int metaLeft_ = 0;   // stream bytes still to read before the next metadata block
+  AudioStatus::metadataCBFn mdFn_ = nullptr;
+  void* mdData_ = nullptr;
+
+  bool readLine(char* out, size_t max) {
+    size_t n = 0;
+    uint32_t start = millis();
+    for (;;) {
+      int ch = c_->read();
+      if (ch < 0) {
+        if (!c_->connected() || millis() - start > 8000) return false;
+        delay(1);
+        continue;
+      }
+      if (ch == '\n') break;
+      if (ch != '\r' && n + 1 < max) out[n++] = (char)ch;
+    }
+    out[n] = 0;
+    return true;
+  }
+
+  uint32_t pump(void* data, uint32_t len) {
+    if (!c_ || !open_) return 0;
+    uint8_t* dst = (uint8_t*)data;
+    // ICY metadata block in the way? drain and parse it first
+    if (metaInt_ && metaLeft_ == 0) {
+      int mlen = c_->read();
+      if (mlen < 0) return 0;
+      int total = mlen * 16;
+      char meta[320];
+      int kept = 0;
+      for (int i = 0; i < total; i++) {
+        int ch = c_->read();
+        if (ch < 0) break;
+        if (kept + 1 < (int)sizeof(meta)) meta[kept++] = (char)ch;
+      }
+      meta[kept] = 0;
+      fireTitle(meta);
+      metaLeft_ = metaInt_;
+      if (total == 0) metaLeft_ = metaInt_;  // no metadata this round
+    }
+    uint32_t want = len;
+    if (metaInt_ && want > (uint32_t)metaLeft_) want = (uint32_t)metaLeft_;
+    int n = c_->read(dst, want);
+    if (n <= 0) {
+      if (!c_->connected()) open_ = false;
+      return 0;
+    }
+    if (metaInt_) metaLeft_ -= n;
+    pos_ += (uint32_t)n;
+    return (uint32_t)n;
+  }
+
+  void fireTitle(const char* meta) {
+    if (!mdFn_) return;
+    const char* p = strstr(meta, "StreamTitle='");
+    if (!p) return;
+    p += 13;
+    const char* e = strchr(p, '\'');
+    char title[96];
+    size_t n = e ? (size_t)(e - p) : strlen(p);
+    if (n > sizeof(title) - 1) n = sizeof(title) - 1;
+    memcpy(title, p, n);
+    title[n] = 0;
+    mdFn_(mdData_, "StreamTitle", false, title);
+  }
+};
+
 class LiveFeed : public AudioFileSource {
  public:
   struct SegSource : Mp4Demux::Source {
@@ -479,7 +672,7 @@ class AudioEngine {
     ended_ = false;
     icyTitle_[0] = 0;
 
-    raw_ = new AudioFileSourceICYStream();
+    raw_ = new WebStreamSource();  // http + https + redirects + ICY titles
     if (!raw_->open(url)) {
       delete raw_;
       raw_ = nullptr;
@@ -632,7 +825,7 @@ class AudioEngine {
  private:
   PcmFifo fifo_;
   SpeakerOutput out_;
-  AudioFileSourceICYStream* raw_ = nullptr;
+  AudioFileSource* raw_ = nullptr;
   ReplaySource* replay_ = nullptr;
   Mp4AdtsSource* m4a_ = nullptr;
   LiveFeed* live_ = nullptr;

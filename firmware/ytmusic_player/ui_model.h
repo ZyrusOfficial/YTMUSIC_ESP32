@@ -64,7 +64,7 @@ struct UiAction {
   int a;
   int b;
   int c;  // extra payload (e.g. track index for ACT_PLAY from the track list)
-  char text[80];
+  char text[128];  // fits "<ssid up to 32>\n<password up to 63>" without truncation
 };
 
 enum ListKind : uint8_t {
@@ -222,6 +222,9 @@ class UiModel {
 
   void setSelftest(int row, const char* text) {
     if (row >= 0 && row < kSelftestRows) strCopy(selftest_[row], text, kMsgCols);
+  }
+  const char* selftestLine(int row) const {
+    return (row >= 0 && row < kSelftestRows) ? selftest_[row] : "";
   }
 
   // Jump straight to the now-playing screen (e.g. when a track starts from auto-resume).

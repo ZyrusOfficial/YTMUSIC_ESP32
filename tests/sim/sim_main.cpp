@@ -435,6 +435,9 @@ static void scenario_cloud_pair() {
   CHECK_STR(catalog.wifiSsid, "Home");
   CHECK_STR(catalog.cloudCode, "AB12CD");  // identity preserved
   CHECK_STR(ocrInvert(0).c_str(), "Config synced");
+  // regression guard: HttpFetcher must set a sane Stream::setTimeout (the old code passed
+  // SECONDS (15) as milliseconds and every network fetch died on core 3.x)
+  CHECK(sim().net.timeoutMs >= 1000);
 
   // hold OK = new pairing code
   holdBtn(BTN_CONFIRM);
