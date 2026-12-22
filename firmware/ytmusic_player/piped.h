@@ -85,9 +85,9 @@ inline int pipedParseTracks(const char* json, size_t len, TrackInfo* out, int ma
                             char* nextPage, size_t npMax, char* listTitle, size_t ltMax) {
   if (nextPage && npMax) nextPage[0] = 0;
   if (listTitle && ltMax) listTitle[0] = 0;
-  JsonTok toks[4096];
+  JsonTok* toks = jsonToks(2048);
   JsonDoc doc;
-  if (!doc.parse(json, len, toks, 4096)) return -1;
+  if (!doc.parse(json, len, toks, 2048)) return -1;
   int root = doc.root();
   if (root < 0 || !doc.isContainer(root)) return -1;
 
@@ -140,9 +140,9 @@ inline int pipedParseTracks(const char* json, size_t len, TrackInfo* out, int ma
 // any audio/* entry. Returns false when the response has no usable audio (e.g. live HLS only).
 inline bool pipedParseStream(const char* json, size_t len, AudioPick& out) {
   memset(&out, 0, sizeof(out));
-  JsonTok toks[4096];
+  JsonTok* toks = jsonToks(2048);
   JsonDoc doc;
-  if (!doc.parse(json, len, toks, 4096)) return false;
+  if (!doc.parse(json, len, toks, 2048)) return false;
   int root = doc.root();
   if (root < 0 || !doc.isContainer(root)) return false;
 
@@ -214,7 +214,7 @@ inline bool pipedParseStream(const char* json, size_t len, AudioPick& out) {
 // True when a /streams response only offers HLS (live stream) — the caller shows a clear error.
 // Extract the HLS manifest URL of a live stream: {"livestream":true,"hlsUrl":"https://..."}.
 inline bool pipedParseLive(const char* json, size_t len, char* out, size_t max) {
-  JsonTok toks[256];
+  JsonTok* toks = jsonToks(256);
   JsonDoc doc;
   if (!doc.parse(json, len, toks, 256)) return false;
   int root = doc.root();
@@ -224,7 +224,7 @@ inline bool pipedParseLive(const char* json, size_t len, char* out, size_t max) 
 }
 
 inline bool pipedIsLiveOnly(const char* json, size_t len) {
-  JsonTok toks[256];
+  JsonTok* toks = jsonToks(256);
   JsonDoc doc;
   if (!doc.parse(json, len, toks, 256)) return false;
   int root = doc.root();

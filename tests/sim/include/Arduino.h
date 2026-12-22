@@ -47,3 +47,12 @@ struct SerialClass {
   }
 };
 static SerialClass Serial;
+
+class Print {
+ public:
+  virtual ~Print() {}
+  virtual size_t write(uint8_t) { return 1; }
+  size_t print(const char*) { return 0; }
+  size_t println(const char*) { return 0; }
+};
+class Printable {};

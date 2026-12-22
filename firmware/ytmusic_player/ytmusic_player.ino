@@ -44,14 +44,16 @@ static KeyDebouncer debouncer(3);
 static ButtonPads pads(BUTTON_PINS, 4);
 
 // ---------------------------------------------------------------- app state
-static Catalog catalog;
+// The catalog holds 2 x 6 folders x 16 items (~47 KB); keep it on the heap so
+// the DRAM .bss segment stays small (it did not fit otherwise).
+static Catalog& catalog = *new Catalog();
 static UiModel ui;
 static NetWifi net;
 static StorageFs storage;
 static BtLink bt;
 static AudioEngine engine;
 
-static TrackInfo tracks[MAX_TRACKS];
+static TrackInfo* tracks = new TrackInfo[MAX_TRACKS];  // 10 KB on the heap; used as tracks[i]
 static int trackCount = 0;
 
 // what is playing / what auto-next advances through
@@ -63,10 +65,21 @@ struct PlayCtx {
   int folder = 0;
   int item = 0;
   int track = -1;             // index into tracks[] when isTrackList
-  M3uItem m3uItems[32];
+  M3uItem* m3uItems;   // 32 entries, on the heap
   int m3uCount = 0;
   int m3uPos = 0;
-} playCtx;
+  PlayCtx() : m3uItems(new M3uItem[32]) {}
+  ~PlayCtx() { delete[] m3uItems; }
+  PlayCtx(const PlayCtx&) = delete;
+  PlayCtx& operator=(const PlayCtx&) = delete;
+  void reset() {
+    active = isTrackList = isM3u = false;
+    side = folder = m3uCount = m3uPos = 0;
+    item = 0;
+    track = -1;
+  }
+};
+static PlayCtx& playCtx = *new PlayCtx();  // heap too (8 KB); call reset() to clear
 
 static bool paused = false;
 static uint32_t lastButtonMs = 0;
@@ -133,14 +146,14 @@ static void startUrl(const char* url) {
 
 // Resolves the audio URL of a YouTube video id through the resolver chain, then plays it.
 static bool resolveAndPlayVideo(const char* videoId, const char* title) {
-  char json[16384];
+  char* json = scratchBuf(16384);  // shared heap scratch (loop task stack is 8 KB)
   for (int r = 0; r < Catalog::kResolvers; r++) {
     const char* base = catalog.resolvers[r][0] ? catalog.resolvers[r] : catalog.resolvers[0];
     char url[256];
     YtLink dummy;
     (void)dummy;
     pipedStreamUrl(base, videoId, url, sizeof(url));
-    long n = HttpFetcher::get(url, json, sizeof(json), RESOLVE_TIMEOUT_MS);
+    long n = HttpFetcher::get(url, json, 16384, RESOLVE_TIMEOUT_MS);
     if (n <= 0) continue;
     AudioPick pick;
     if (!pipedParseStream(json, (size_t)n, pick)) {
@@ -194,8 +207,8 @@ static void playCurrent() {
       break;
     }
     case KIND_M3U: {
-      char body[4096];
-      long n = HttpFetcher::get(e.url, body, sizeof(body));
+      char* body = scratchBuf(4096);
+      long n = HttpFetcher::get(e.url, body, 4096);
       M3uParser p;
       int got = (n > 0) ? p.parse(body) : 0;
       playCtx.m3uCount = got > 32 ? 32 : got;
@@ -267,7 +280,7 @@ static void handleAction(const UiAction& a) {
         playCtx.track = a.c;
         playCurrent();
       } else {
-        playCtx = PlayCtx();
+        playCtx.reset();
         playCtx.side = ui.listKind() == LK_STA_ITEMS ? 1 : 0;
         playCtx.folder = a.a;
         playCtx.item = a.b;
@@ -387,7 +400,7 @@ static void handleAction(const UiAction& a) {
       const Folder& f = catalog.library[a.a];
       if (a.b < 0 || a.b >= f.count) break;
       const Entry& e = f.items[a.b];
-      char json[32768];
+      char* json = scratchBuf(32768);
       trackCount = 0;
       bool ok = false;
       for (int r = 0; r < Catalog::kResolvers && !ok; r++) {
@@ -398,7 +411,7 @@ static void handleAction(const UiAction& a) {
         if (link.kind == YT_PLAYLIST || link.kind == YT_MIX) pipedPlaylistUrl(base, link.id, url, sizeof(url));
         else if (link.kind == YT_CHANNEL) pipedChannelUrl(base, link.id, url, sizeof(url));
         else pipedStreamUrl(base, link.id, url, sizeof(url));
-        long n = HttpFetcher::get(url, json, sizeof(json), RESOLVE_TIMEOUT_MS);
+        long n = HttpFetcher::get(url, json, 32768, RESOLVE_TIMEOUT_MS);
         if (n <= 0) continue;
         char listTitle[64];
         int got = pipedParseTracks(json, (size_t)n, tracks, MAX_TRACKS, nullptr, 0, listTitle, sizeof(listTitle));

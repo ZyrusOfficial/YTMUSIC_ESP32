@@ -120,7 +120,7 @@ struct Catalog {
   // ---- JSON -------------------------------------------------------------------
   bool parse(const char* json, size_t len) {
     clear();
-    JsonTok toks[1024];
+    JsonTok* toks = jsonToks(1024);
     JsonDoc doc;
     if (!doc.parse(json, len, toks, 1024)) return false;
     int root = doc.root();

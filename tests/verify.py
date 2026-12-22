@@ -58,6 +58,9 @@ def main() -> int:
     ok &= step("simulator (build+run)", [sys.executable, "tests/sim/run_sim.py"] +
                (["--no-asan"] if args.quick else []))
 
+    ok &= step("build checks (real-lib API + stack frames + DRAM budget)",
+               [sys.executable, "tests/build_check/run_build_check.py"])
+
     node = shutil.which("node")
     if node:
         # the site page tests drive index.html in jsdom; install it on demand

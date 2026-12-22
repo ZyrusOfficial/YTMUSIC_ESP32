@@ -22,6 +22,7 @@
 #include "mp4_demux.h"
 #include "hls.h"
 #include "ts_demux.h"
+#include "http_fetch.h"  // LiveFeed downloads playlists/segments
 
 namespace yt {
 
@@ -404,7 +405,8 @@ class LiveFeed : public AudioFileSource {
         return false;
       }
       if (attempt >= 2) delay(250);
-      HlsMedia fresh;
+      static HlsMedia* stage = new HlsMedia();  // ~9 KB, never on the loop stack
+      HlsMedia& fresh = *stage;
       long n = HttpFetcher::get(playlistUrl_, (char*)segBuf_, bufSize_, 15000);
       if (n > 0 && HlsMedia::parse((const char*)segBuf_, (size_t)n, playlistUrl_, fresh)) {
         bool wasEnd = media_.endList;
