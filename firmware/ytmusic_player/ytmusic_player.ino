@@ -44,16 +44,19 @@ static KeyDebouncer debouncer(3);
 static ButtonPads pads(BUTTON_PINS, 4);
 
 // ---------------------------------------------------------------- app state
-// The catalog holds 2 x 6 folders x 16 items (~47 KB); keep it on the heap so
-// the DRAM .bss segment stays small (it did not fit otherwise).
-static Catalog& catalog = *new Catalog();
+// The catalog holds 2 x 6 folders x 16 items (~47 KB); it lives on the heap so
+// the DRAM .bss segment stays small. Constructed in setup() - NEVER in a static
+// initializer: on ESP32 core 3.x those run before the allocator is ready and an
+// allocation there turns into abort() (boot loop before any Serial output).
+static Catalog* catalogPtr = nullptr;
+#define catalog (*catalogPtr)
 static UiModel ui;
 static NetWifi net;
 static StorageFs storage;
 static BtLink bt;
 static AudioEngine engine;
 
-static TrackInfo* tracks = new TrackInfo[MAX_TRACKS];  // 10 KB on the heap; used as tracks[i]
+static TrackInfo* tracks = nullptr;  // 10 KB on the heap, allocated in setup(); used as tracks[i]
 static int trackCount = 0;
 
 // what is playing / what auto-next advances through
@@ -79,7 +82,8 @@ struct PlayCtx {
     track = -1;
   }
 };
-static PlayCtx& playCtx = *new PlayCtx();  // heap too (8 KB); call reset() to clear
+static PlayCtx* playCtxPtr = nullptr;  // heap too (8 KB), constructed in setup()
+#define playCtx (*playCtxPtr)
 
 static bool paused = false;
 static uint32_t lastButtonMs = 0;
@@ -526,6 +530,12 @@ void setup() {
   Serial.begin(115200);
   delay(50);
   Serial.println("\n[BOOT] YTMUSIC ESP32 starting");
+
+  // big tables on the heap - constructed here, not in static initializers
+  catalogPtr = new Catalog();
+  tracks = new TrackInfo[MAX_TRACKS];
+  playCtxPtr = new PlayCtx();
+  Serial.println("[BOOT] memory ready");
 
   bool haveDisplay = false;
   if (USE_DISPLAY) {
