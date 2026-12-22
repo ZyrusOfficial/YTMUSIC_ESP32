@@ -34,7 +34,7 @@ struct SimBtHooks {
   static int32_t (*dataCb)(Frame*, int32_t);
   static bool (*ssidCb)(const char*, esp_bd_addr_t, int);
   static void (*avrcCb)(uint8_t, bool);
-  static void (*stateCb)(esp_a2d_connection_state_t, esp_bd_addr_t);
+  static void (*stateCb)(esp_a2d_connection_state_t, void*);
 };
 
 class A2DPVolumeControl {};
@@ -47,7 +47,8 @@ class BluetoothA2DPSource {
   void set_data_callback_in_frames(data_cb cb) { SimBtHooks::dataCb = cb; }
   void set_ssid_callback(bool (*cb)(const char*, esp_bd_addr_t, int)) { SimBtHooks::ssidCb = cb; }
   void set_avrc_passthru_command_callback(void (*cb)(uint8_t, bool)) { SimBtHooks::avrcCb = cb; }
-  void set_on_connection_state_changed(void (*cb)(esp_a2d_connection_state_t, esp_bd_addr_t)) {
+  void set_on_connection_state_changed(void (*cb)(esp_a2d_connection_state_t, void*), void* user_data = nullptr) {
+    (void)user_data;
     SimBtHooks::stateCb = cb;
   }
   void set_volume_control(A2DPVolumeControl*) {}

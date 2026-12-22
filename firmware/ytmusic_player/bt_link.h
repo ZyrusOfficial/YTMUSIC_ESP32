@@ -127,7 +127,9 @@ class BtLink {
     d.rssi = rssi;
   }
 
-  static void onConnection(esp_a2d_connection_state_t state, esp_bd_addr_t bda) {
+  // current ESP32-A2DP passes the peer/user data as void*; older releases used esp_bd_addr_t.
+  // The argument is unused, so the void* form compiles against the latest library API.
+  static void onConnection(esp_a2d_connection_state_t state, void* bda) {
     (void)bda;
     if (!self_) return;
     if (state == ESP_A2D_CONNECTION_STATE_CONNECTED) {
