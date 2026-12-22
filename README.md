@@ -38,6 +38,10 @@ Open `firmware/ytmusic_player/ytmusic_player.ino` in the Arduino IDE (or Platfor
 1. [ESP8266Audio](https://github.com/earlephilhower/ESP8266Audio) (MP3/AAC decoding)
 2. [ESP32-A2DP](https://github.com/pschatzmann/ESP32-A2DP) (Bluetooth source)
 
+Works with the ESP32 Arduino core **2.x and 3.x** (board package "esp32" by Espressif).
+With core 3.x, use the latest releases of both libraries (older ones predate the ESP-IDF 5
+header renames). Board settings: **ESP32 Dev Module**, 240 MHz, **Huge APP** partition scheme.
+
 Optional: copy `secrets.example.h` → `secrets.h` to pre-provision WiFi on first boot (you can also
 just join WiFi from the device UI).
 
