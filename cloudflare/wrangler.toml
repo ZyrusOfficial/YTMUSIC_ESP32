@@ -9,11 +9,14 @@ pages_build_output_dir = "site"
 #   CONFIG_KV   KV namespace    (required — stores each device's config under "cfg:<CODE>")
 #   AUDIO_R2    R2 bucket       (optional — uploaded audio files, served at /audio/<CODE>/<name>)
 
-# After creating the namespaces (dashboard or CLI), fill the ids in here for CLI deploys:
-# [[kv_namespaces]]
-# binding = "CONFIG_KV"
-# id = "<your-kv-namespace-id>"
-#
+# The dashboard's "Add" button is disabled on purpose: wrangler.toml is the source of truth for
+# bindings on this project (see Settings -> Bindings: "managed through wrangler.toml").
+[[kv_namespaces]]
+binding = "CONFIG_KV"
+id = "9d0d1a8512294b7d9f169a5bf169ed05"        # ytmusic-config
+preview_id = "9d0d1a8512294b7d9f169a5bf169ed05"  # previews share the same namespace
+
+# For the optional MP3-upload feature, create an R2 bucket and uncomment:
 # [[r2_buckets]]
 # binding = "AUDIO_R2"
 # bucket_name = "ytmusic-audio"
