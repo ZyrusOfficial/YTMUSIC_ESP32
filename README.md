@@ -56,6 +56,19 @@ just join WiFi from the device UI).
 | Text entry (WiFi password) | UP/DOWN = change letter · OK = insert · hold OK = save · hold UP/DOWN = A↔a |
 | Bluetooth | OK on "Scan devices", pick a speaker, OK = connect & pair (saved automatically) |
 
+### Serial console (easiest: configure WiFi/BT by typing)
+
+Open the Arduino **Serial Monitor at 115200** and type `help`. The device echoes live
+events (`[WIFI]`, `[BT]`, `[AUDIO]`) so the monitor doubles as a debug log.
+
+| Command | What it does |
+|---|---|
+| `status` | wifi / bt / player / free RAM / pair code in one block |
+| `wifi.scan` · `wifi <ssid> \| <password>` | list networks; set credentials, join and save (omit `\| pass` for open) |
+| `bt.scan` · `bt <n>` or `bt <mac>` · `bt.forget` | list speakers; connect & pair; unpair |
+| `play <url>` · `stop` · `pause` · `next` · `prev` · `vol 0-100` | playback control |
+| `resolver 0\|1` · `sync` · `pair` · `test` · `config` · `reboot` | resolver choice, cloud sync, pair code, self-test, dump config, restart |
+
 Streams that stall for 15 s are skipped automatically. Items you disable never play and are
 skipped by auto-next. Shuffle/repeat and volume are in SETTINGS and persist across reboots.
 
@@ -108,9 +121,9 @@ python3 tests/verify.py --quick  # faster, no sanitizers
 
 | Tier | What it proves |
 |---|---|
-| `tests/host/test_core.cpp` (410 checks) | portable core logic: JSON parser (incl. fuzz), URL/YouTube link parsing, m3u/PLS, config round-trip, Piped response parsing, **MP4 demuxer against byte-exact synthetic fMP4/progressive fixtures**, UI/OCR flows |
+| `tests/host/test_core.cpp` (423 checks) | portable core logic: JSON parser (incl. fuzz), URL/YouTube link parsing, m3u/PLS, config round-trip, Piped response parsing, **MP4 demuxer against byte-exact synthetic fMP4/progressive fixtures**, UI/OCR flows |
 | `tests/build_check/` | **build checks**: the firmware's ESP32-A2DP / ESP8266Audio usage compiled against the **real current library headers** (fetched fresh from GitHub), a hard 2 KB stack-frame limit (the loop task has 8 KB), and a DRAM `.bss` budget (guards the "segment does not fit" link error) |
-| `tests/sim/` (89 checks) | the **real firmware sketch** compiled against fake hardware: boot, menu, browse, enable/disable → config persisted, BT scan/pair, WiFi scan/join with password typing, station playback with **PCM actually pulled through the A2DP callback**, library resolve → **real MP4 demux** → decode → auto-advance to next tracks, YouTube **live stations** (HLS: master → media playlist → TS/CMAF segments → ADTS, played continuously like radio), self-test, error messages — all verified by OCR-ing the pixels the OLED chip receives |
+| `tests/sim/` (109 checks) | the **real firmware sketch** compiled against fake hardware: boot, menu, browse, enable/disable → config persisted, BT scan/pair, WiFi scan/join with password typing, station playback with **PCM actually pulled through the A2DP callback**, library resolve → **real MP4 demux** → decode → auto-advance to next tracks, YouTube **live stations** (HLS: master → media playlist → TS/CMAF segments → ADTS, played continuously like radio), self-test, error messages, **USB-serial console** (typed wifi/bt/playback commands) — all verified by OCR-ing the pixels the OLED chip receives |
 | `tools/ytmusic_helper/test_helper.py` (6 checks) | helper: link parsing, audio-pick rules (m4a preferred, video-only skipped), config schema validation, resolve against a local mock Piped, local stream server |
 | `cloudflare/test_functions.mjs` (9 checks) | the real Cloudflare Pages Functions: per-code config store with rev counting, validation, audio upload/serve — against mock KV/R2 |
 
